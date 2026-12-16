@@ -1,3 +1,4 @@
+import Foundation
 import CoreGraphics
 import Testing
 @testable import UsageTracker
@@ -324,5 +325,60 @@ import Testing
         #expect(SettingsHelp.tab(for: apiOnly, helpProvider: .anthropic) == .api)
         #expect(SettingsHelp.tab(for: anthropic, helpProvider: .anthropic) == .subscription)
         #expect(SettingsHelp.tab(for: apiOnly, helpProvider: .cursor) == nil)
+    }
+}
+
+@Suite @MainActor struct ClaudeSignInSettingsTests {
+    private var signInField: CredentialField {
+        ProviderRegistry.descriptor(for: .anthropic).fields.first { $0.id == "claude-sign-in" }!
+    }
+
+    @Test func webSignInFieldShowsSignInRowNotTextField() {
+        let admin = ProviderRegistry.descriptor(for: .anthropic).fields.first { $0.id == "admin-key" }!
+
+        #expect(CredentialFieldPresentation.of(signInField) == .signIn)
+        #expect(CredentialFieldPresentation.of(admin) == .textField)
+    }
+
+    @Test func webSignInStorageNoteIsLocal() {
+        let anthropic = ProviderRegistry.descriptor(for: .anthropic)
+
+        #expect(CredentialStorageNote.signsInOnTheWeb(anthropic.subscriptionFields))
+        #expect(!CredentialStorageNote.signsInOnTheWeb(anthropic.apiFields))
+        #expect(!CredentialStorageNote.signsInOnTheWeb(ProviderRegistry.descriptor(for: .cursor).fields))
+        #expect(CredentialStorageNote.webSignInText == "Stays on this Mac; each Mac signs in on its own.")
+    }
+
+    @Test func signInRowFollowsTheSignInAndAnExpiredHalf() {
+        #expect(ClaudeSignInRowState.of(signedIn: false, status: .unconfigured) == .signedOut)
+        #expect(ClaudeSignInRowState.of(signedIn: true, status: .ready) == .signedIn)
+        #expect(ClaudeSignInRowState.of(signedIn: true, status: .expired) == .signInAgain)
+        #expect(ClaudeSignInRowState.signInTitle == "Sign in to Claude…")
+        #expect(ClaudeSignInRowState.signInAgainTitle == "Sign in again…")
+    }
+
+    @Test func signInCompletesOnceClaudeLeavesTheLoginScreenWithACookie() {
+        func done(_ url: String?, _ signedIn: Bool = true) -> Bool {
+            ClaudeSignInSheet.isSignInComplete(url: url.flatMap { URL(string: $0) }, signedIn: signedIn)
+        }
+
+        #expect(done("https://claude.ai/new"))
+        #expect(done("https://claude.ai/"))
+        #expect(!done("https://claude.ai/new", false))
+        #expect(!done("https://claude.ai/login"))
+        #expect(!done("https://claude.ai/login?returnTo=%2F"))
+        #expect(!done("https://claude.ai/magic-link#abc"))
+        #expect(!done("https://accounts.google.com/o/oauth2/auth"))
+        #expect(!done(nil))
+    }
+
+    @Test func anthropicSyncCopyKeepsThePlanOnEachMac() {
+        let shared = ProviderSyncRows.footer(shares: true, reason: nil, provider: .anthropic)
+        let cursor = ProviderSyncRows.footer(shares: true, reason: nil, provider: .cursor)
+        let general = SyncSection.footer(choices: SyncChoices(sharedProviders: [.anthropic]), status: .upToDate(.now), reason: nil)
+
+        #expect(shared.contains(ProviderSyncRows.anthropicPlanStaysLocal))
+        #expect(!cursor.contains("claude.ai"))
+        #expect(general.contains(ProviderSyncRows.anthropicPlanStaysLocal))
     }
 }

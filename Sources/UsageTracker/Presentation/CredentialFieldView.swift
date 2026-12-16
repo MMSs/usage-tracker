@@ -173,31 +173,11 @@ struct CredentialFieldView: View {
     }
 
     private var helpBox: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            ForEach(Array(field.helpSteps.enumerated()), id: \.offset) { index, step in
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    if field.helpSteps.count > 1 {
-                        Text("\(index + 1).")
-                            .monospacedDigit()
-                            .foregroundStyle(.secondary)
-                    }
-
-                    Text(LocalizedStringKey(step))
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-
+        CredentialHelpBox(steps: field.helpSteps) {
             if let chip = field.copyChip {
                 copyChipButton(chip)
             }
         }
-        .font(.caption)
-        .padding(10)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(Color.primary.opacity(0.04))
-        )
     }
 
     private func copyChipButton(_ chip: String) -> some View {
@@ -311,5 +291,43 @@ struct CredentialFieldView: View {
         removeFailed = false
         state.markRemoved()
         Task { await onChange() }
+    }
+}
+
+/// A field's numbered help steps, with an optional accessory under them.
+struct CredentialHelpBox<Accessory: View>: View {
+    let steps: [String]
+    @ViewBuilder let accessory: () -> Accessory
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            ForEach(Array(steps.enumerated()), id: \.offset) { index, step in
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    if steps.count > 1 {
+                        Text("\(index + 1).")
+                            .monospacedDigit()
+                            .foregroundStyle(.secondary)
+                    }
+
+                    Text(LocalizedStringKey(step))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+
+            accessory()
+        }
+        .font(.caption)
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(Color.primary.opacity(0.04))
+        )
+    }
+}
+
+extension CredentialHelpBox where Accessory == EmptyView {
+    init(steps: [String]) {
+        self.init(steps: steps) { EmptyView() }
     }
 }

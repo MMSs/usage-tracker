@@ -17,6 +17,15 @@ final class AppModel: ObservableObject {
     let updates: UpdatesModel
     /// Nil when the app runs without sync (tests, previews).
     let sync: SyncCoordinator?
+    /// This Mac's claude.ai sign-in, the one instance the app has. Nil in
+    /// tests and previews.
+    let claudeSession: ClaudeWebSession?
+    private let claudeUsage: AnthropicUsageFetching?
+    /// The claude.ai sign-in as last read, for Settings; nil before the first read.
+    @Published private(set) var claudeSignedIn: Bool?
+    /// Counts the sign-ins and sign-outs the session reported, so the sign-in
+    /// sheet can tell whether its sign-in already refreshed the half.
+    private(set) var claudeSignInChanges = 0
     private(set) var scheduler: RefreshScheduler!
     /// Set by the app delegate; opens the Settings window. A no-op until then.
     var presentSettings: (SettingsRequest) -> Void = { _ in }
@@ -64,7 +73,9 @@ final class AppModel: ObservableObject {
         },
         now: @escaping () -> Date = Date.init,
         alertMonitor: AlertMonitor? = nil,
-        sync: SyncCoordinator? = nil
+        sync: SyncCoordinator? = nil,
+        claudeSession: ClaudeWebSession? = nil,
+        claudeUsage: AnthropicUsageFetching? = nil
     ) {
         self.providers = providers
         self.credentialStore = credentialStore
@@ -76,6 +87,8 @@ final class AppModel: ObservableObject {
         self.now = now
         self.alertMonitor = alertMonitor
         self.sync = sync
+        self.claudeSession = claudeSession
+        self.claudeUsage = claudeUsage
         alertsEnabled = alertMonitor?.isEnabled ?? true
         alertKinds = Set(AlertKind.allCases.filter { alertMonitor?.isEnabled($0) ?? $0.defaultEnabled })
         globalAppearance = appearanceStore.appearance()
@@ -105,6 +118,39 @@ final class AppModel: ObservableObject {
             sleep: sleep
         )
         sync?.delegate = self
+        observeClaudeSignIn()
+    }
+
+    /// The session's two callbacks are owned here; Settings watches
+    /// `claudeSignedIn` instead of replacing them.
+    private func observeClaudeSignIn() {
+        guard let claudeSession, let claudeUsage, let anthropic = providers.first(where: { $0.id == .anthropic }) else {
+            return
+        }
+
+        claudeSignedIn = claudeSession.signInState
+        claudeSession.onSignInKnown = { [weak self] signedIn in
+            UserDefaults.standard.set(signedIn, forKey: Self.claudeSignedInKey)
+            self?.claudeSignedIn = signedIn
+            Task { await Self.claudeSignInKnown(signedIn, usage: claudeUsage, provider: anthropic) }
+        }
+        claudeSession.onSignInChange = { [weak self] signedIn in
+            UserDefaults.standard.set(signedIn, forKey: Self.claudeSignedInKey)
+            self?.claudeSignedIn = signedIn
+            self?.claudeSignInChanges += 1
+            Task { await Self.claudeSignInChanged(usage: claudeUsage, provider: anthropic) }
+        }
+    }
+
+    /// A sign-in over cookies that were already there (say, after the server
+    /// expired them) changes no sign-in state, so nothing else refreshes the
+    /// half. It may be another account, so the half starts over as for any sign-in.
+    func claudeSignedInAgain() async {
+        guard let claudeUsage else {
+            return
+        }
+
+        await Self.claudeSignInChanged(usage: claudeUsage, provider: provider(.anthropic))
     }
 
     func start() {
@@ -746,17 +792,6 @@ final class AppModel: ObservableObject {
             )
         }
 
-        if let anthropic = providers.first(where: { $0.id == .anthropic }) {
-            claudeSession.onSignInKnown = { signedIn in
-                UserDefaults.standard.set(signedIn, forKey: claudeSignedInKey)
-                Task { await claudeSignInKnown(signedIn, usage: claudeUsage, provider: anthropic) }
-            }
-            claudeSession.onSignInChange = { signedIn in
-                UserDefaults.standard.set(signedIn, forKey: claudeSignedInKey)
-                Task { await claudeSignInChanged(usage: claudeUsage, provider: anthropic) }
-            }
-        }
-
         // Sparkle shows a "failed to start" alert without a feed, so builds made from source get no updater.
         let build = BuildInfo.main
         let updater: SoftwareUpdating? = build.feedURL != nil ? SparkleUpdater() : nil
@@ -772,7 +807,9 @@ final class AppModel: ObservableObject {
             sleepObserver: SystemSleepObserver(),
             networkObserver: NetworkReachabilityObserver(),
             alertMonitor: AlertMonitor(notifier: SystemUsageNotifier(), store: UserDefaultsAlertStateStore()),
-            sync: sync
+            sync: sync,
+            claudeSession: claudeSession,
+            claudeUsage: claudeUsage
         )
     }
 }

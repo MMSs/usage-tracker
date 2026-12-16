@@ -526,7 +526,11 @@ struct ProviderSettingsView: View {
         Group {
             halfSection(half)
 
-            CredentialStorageNote(sync: appModel.sync, provider: provider.id)
+            CredentialStorageNote(
+                sync: appModel.sync,
+                provider: provider.id,
+                signsInOnTheWeb: CredentialStorageNote.signsInOnTheWeb(provider.descriptor.fields.filter { $0.half == half })
+            )
 
             ForEach(ProviderSettingsTab(half).sections, id: \.self) { title in
                 section(title, half: half)
@@ -619,9 +623,7 @@ struct ProviderSettingsView: View {
     @ViewBuilder
     private func halfSection(_ half: Half) -> some View {
         let enabled = halfEnabled(half)
-        // A web sign-in has no value to paste; it gets its own row.
-        let fields = (half == .subscription ? provider.descriptor.subscriptionFields : provider.descriptor.apiFields)
-            .filter { $0.entry == .pasted }
+        let fields = half == .subscription ? provider.descriptor.subscriptionFields : provider.descriptor.apiFields
 
         SettingsSection(title: nil) {
             SettingsRow(label: "Enabled", isLast: !enabled.wrappedValue) {
@@ -635,16 +637,8 @@ struct ProviderSettingsView: View {
                 }
 
                 ForEach(fields) { field in
-                    CredentialFieldView(
-                        field: field,
-                        key: CredentialKey(provider: provider.id, fieldID: field.id),
-                        store: appModel.credentialStore,
-                        budget: appModel.budget(for: provider.id),
-                        onBudgetChange: { appModel.setBudget($0, for: provider.id) },
-                        opensHelp: field.id == helpFieldID,
-                        onChange: { await appModel.provider(provider.id).credentialsChanged(half: field.half) }
-                    )
-                    .padding(.vertical, 12)
+                    credentialRow(field)
+                        .padding(.vertical, 12)
 
                     if field.id != fields.last?.id {
                         Divider()
@@ -657,6 +651,28 @@ struct ProviderSettingsView: View {
                 }
 
             }
+        }
+    }
+
+    /// A pasted field's text field, or a web sign-in's row. A web sign-in
+    /// without a session (tests, previews) shows nothing.
+    @ViewBuilder
+    private func credentialRow(_ field: CredentialField) -> some View {
+        switch CredentialFieldPresentation.of(field) {
+        case .signIn:
+            if let session = appModel.claudeSession, let half = provider.half(field.half) {
+                ClaudeSignInRow(field: field, session: session, appModel: appModel, half: half, opensHelp: field.id == helpFieldID)
+            }
+        case .textField:
+            CredentialFieldView(
+                field: field,
+                key: CredentialKey(provider: provider.id, fieldID: field.id),
+                store: appModel.credentialStore,
+                budget: appModel.budget(for: provider.id),
+                onBudgetChange: { appModel.setBudget($0, for: provider.id) },
+                opensHelp: field.id == helpFieldID,
+                onChange: { await appModel.provider(provider.id).credentialsChanged(half: field.half) }
+            )
         }
     }
 
@@ -787,6 +803,7 @@ struct SyncSection: View {
         let usage = names.isEmpty
             ? "No provider shares its usage or credentials; each provider's Options tab can turn that on."
             : "\(list(names)) share\(names.count == 1 ? "s" : "") usage and credentials: one Mac asks per refresh and the others show its answer, history included."
+        let local = choices.sharesUsage(of: .anthropic) ? ProviderSyncRows.anthropicPlanStaysLocal : nil
 
         let state: String? = switch status {
         case .off: choices.isOff ? reason : nil
@@ -795,7 +812,7 @@ struct SyncSection: View {
         case .upToDate: "Up to date."
         }
 
-        return [settings, usage, state].compactMap { $0 }.joined(separator: " ")
+        return [settings, usage, local, state].compactMap { $0 }.joined(separator: " ")
     }
 
     /// "A", "A and B", "A, B and C".
@@ -829,7 +846,7 @@ struct ProviderSyncSection: View {
     }
 }
 
-private struct ProviderSyncRows: View {
+struct ProviderSyncRows: View {
     @ObservedObject var sync: SyncCoordinator
     let provider: Provider
 
@@ -841,7 +858,10 @@ private struct ProviderSyncRows: View {
     }
 
     var body: some View {
-        SettingsSection(title: ProviderSyncSection.title, footer: Self.footer(shares: shares.wrappedValue, reason: sync.usageUnavailableReason)) {
+        SettingsSection(
+            title: ProviderSyncSection.title,
+            footer: Self.footer(shares: shares.wrappedValue, reason: sync.usageUnavailableReason, provider: provider)
+        ) {
             SettingsRow(label: "Usage and credentials", isLast: true) {
                 SwitchToggle(isOn: shares)
                     .disabled(!sync.canShareUsage)
@@ -849,13 +869,19 @@ private struct ProviderSyncRows: View {
         }
     }
 
-    static func footer(shares: Bool, reason: String?) -> String {
+    /// The claude.ai sign-in and its usage belong to each Mac; only the API half syncs.
+    static let anthropicPlanStaysLocal = "Anthropic plan usage (claude.ai) stays on each Mac; only its API usage is shared."
+
+    static func footer(shares: Bool, reason: String?, provider: Provider? = nil) -> String {
         if let reason {
             return reason
         }
-        return shares
-            ? "This provider's credentials are shared through iCloud Keychain, and your Macs take turns asking it and show one another's answer, history included. A Mac with the provider off takes no part."
-            : "This provider's credentials and usage stay on this Mac. Settings are shared separately, from the General tab."
+        guard shares else {
+            return "This provider's credentials and usage stay on this Mac. Settings are shared separately, from the General tab."
+        }
+
+        let shared = "This provider's credentials are shared through iCloud Keychain, and your Macs take turns asking it and show one another's answer, history included. A Mac with the provider off takes no part."
+        return provider == .anthropic ? shared + " " + anthropicPlanStaysLocal : shared
     }
 }
 
@@ -863,9 +889,22 @@ private struct ProviderSyncRows: View {
 struct CredentialStorageNote: View {
     let sync: SyncCoordinator?
     let provider: Provider
+    /// The half's fields are all signed in through a web view, which keeps
+    /// nothing in Keychain and never syncs.
+    var signsInOnTheWeb = false
+
+    static let webSignInText = "Stays on this Mac; each Mac signs in on its own."
+
+    static func signsInOnTheWeb(_ fields: [CredentialField]) -> Bool {
+        !fields.isEmpty && fields.allSatisfy { $0.entry == .webSignIn }
+    }
 
     var body: some View {
-        if let sync {
+        if signsInOnTheWeb {
+            Text(Self.webSignInText)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        } else if let sync {
             ObservedNote(sync: sync, provider: provider)
         } else {
             Text(Self.text(shared: false))
