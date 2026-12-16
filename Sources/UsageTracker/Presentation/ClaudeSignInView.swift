@@ -35,6 +35,80 @@ enum ClaudeSignInRowState: Equatable {
     static let signInAgainTitle = "Sign in again…"
     static let signOutTitle = "Sign out"
     static let signedInText = "Signed in"
+
+    enum Action: Hashable {
+        case signIn, signInAgain, signOut
+
+        var title: String {
+            switch self {
+            case .signIn: ClaudeSignInRowState.signInTitle
+            case .signInAgain: ClaudeSignInRowState.signInAgainTitle
+            case .signOut: ClaudeSignInRowState.signOutTitle
+            }
+        }
+    }
+
+    /// The row's buttons, left to right. After a 401 the stale cookie may
+    /// still be there, so Sign out is offered next to Sign in again.
+    var buttons: [Action] {
+        switch self {
+        case .signedOut: [.signIn]
+        case .signedIn: [.signOut]
+        case .signInAgain: [.signOut, .signInAgain]
+        }
+    }
+}
+
+/// Signs out before a sign-in from the expired state, so the sheet starts
+/// from a real signed-out state and its sign-in is reported as a change that
+/// refreshes the half. Sign out stays busy until signed-out is observed.
+@MainActor
+final class ClaudeSignInFlow: ObservableObject {
+    @Published var showsSheet = false
+    @Published private(set) var isSigningOut = false
+    private var opensAfterSignOut = false
+    private let signOut: @MainActor () async -> Void
+
+    init(signOut: @escaping @MainActor () async -> Void) {
+        self.signOut = signOut
+    }
+
+    /// `signedIn` is the session's last read; nil before the first.
+    func signIn(from state: ClaudeSignInRowState, signedIn: Bool?) {
+        guard state == .signInAgain, signedIn != false else {
+            showsSheet = true
+            return
+        }
+
+        opensAfterSignOut = true
+        startSignOut()
+    }
+
+    func signOutTapped() {
+        startSignOut()
+    }
+
+    /// Fed each sign-in read; a signed-out one ends the sign-out.
+    func observe(signedIn: Bool?) {
+        guard signedIn == false, isSigningOut else {
+            return
+        }
+
+        isSigningOut = false
+        if opensAfterSignOut {
+            opensAfterSignOut = false
+            showsSheet = true
+        }
+    }
+
+    private func startSignOut() {
+        guard !isSigningOut else {
+            return
+        }
+
+        isSigningOut = true
+        Task { await signOut() }
+    }
 }
 
 /// The Claude account row: a button that opens the sign-in sheet, or the
@@ -47,8 +121,7 @@ struct ClaudeSignInRow: View {
     var opensHelp = false
 
     @State private var showsHelp: Bool
-    @State private var showsSheet = false
-    @State private var isSigningOut = false
+    @StateObject private var flow: ClaudeSignInFlow
 
     init(field: CredentialField, session: ClaudeWebSession, appModel: AppModel, half: HalfViewModel, opensHelp: Bool = false) {
         self.field = field
@@ -57,6 +130,7 @@ struct ClaudeSignInRow: View {
         self.half = half
         self.opensHelp = opensHelp
         _showsHelp = State(initialValue: opensHelp)
+        _flow = StateObject(wrappedValue: ClaudeSignInFlow(signOut: { [weak session] in await session?.signOut() }))
     }
 
     private var state: ClaudeSignInRowState {
@@ -80,16 +154,20 @@ struct ClaudeSignInRow: View {
 
                 Spacer(minLength: 0)
 
-                switch state {
-                case .signedOut:
-                    Button(ClaudeSignInRowState.signInTitle) { showsSheet = true }
-                case .signInAgain:
-                    Button(ClaudeSignInRowState.signInAgainTitle) { showsSheet = true }
-                case .signedIn:
+                if state == .signedIn {
                     Text(ClaudeSignInRowState.signedInText)
                         .foregroundStyle(.secondary)
-                    Button(ClaudeSignInRowState.signOutTitle) { signOut() }
-                        .disabled(isSigningOut)
+                }
+
+                ForEach(state.buttons, id: \.self) { button in
+                    switch button {
+                    case .signOut:
+                        Button(button.title) { flow.signOutTapped() }
+                            .disabled(flow.isSigningOut)
+                    case .signIn, .signInAgain:
+                        Button(button.title) { flow.signIn(from: state, signedIn: appModel.claudeSignedIn) }
+                            .disabled(flow.isSigningOut)
+                    }
                 }
             }
 
@@ -102,24 +180,18 @@ struct ClaudeSignInRow: View {
                 showsHelp = true
             }
         }
-        .sheet(isPresented: $showsSheet) {
-            ClaudeSignInSheet(session: session, appModel: appModel)
+        .onChange(of: appModel.claudeSignedIn) { _, signedIn in
+            flow.observe(signedIn: signedIn)
         }
-    }
-
-    /// The session's sign-out ends with a cookie read; the sign-in change it
-    /// reports is what refreshes the half.
-    private func signOut() {
-        isSigningOut = true
-        Task {
-            await session.signOut()
-            isSigningOut = false
+        .sheet(isPresented: $flow.showsSheet) {
+            ClaudeSignInSheet(session: session, appModel: appModel)
         }
     }
 }
 
-/// The claude.ai sign-in page in a sheet. Closes itself once the page has
-/// left the login screen with a session cookie in place.
+/// The claude.ai sign-in page in a sheet, opened only while signed out.
+/// Closes itself once signed in and off the login screen; the sign-in change
+/// the session reports refreshes the half.
 struct ClaudeSignInSheet: View {
     static let size = CGSize(width: 480, height: 640)
     static let note = "Google sign-in may not work here; the email code does."
@@ -129,7 +201,6 @@ struct ClaudeSignInSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     @State private var url: URL?
-    @State private var changesAtOpen: Int?
     @State private var didFinish = false
 
     var body: some View {
@@ -147,7 +218,6 @@ struct ClaudeSignInSheet: View {
             .padding(12)
         }
         .frame(width: Self.size.width, height: Self.size.height)
-        .onAppear { changesAtOpen = appModel.claudeSignInChanges }
         .onChange(of: url) { checkSignIn() }
         .onChange(of: appModel.claudeSignedIn) { checkSignIn() }
     }
@@ -158,17 +228,11 @@ struct ClaudeSignInSheet: View {
         }
 
         didFinish = true
-        // A first sign-in was reported as a change, which refreshed the half;
-        // one over cookies already there was not.
-        if appModel.claudeSignInChanges == changesAtOpen {
-            Task { await appModel.claudeSignedInAgain() }
-        }
         dismiss()
     }
 
-    /// Signed in once claude.ai shows a page past the login screen while a
-    /// session cookie is in place. A Google page or no page at all counts as
-    /// still signing in.
+    /// Signed in, and claude.ai shows a page past the login screen. A Google
+    /// page or no page at all counts as still signing in.
     static func isSignInComplete(url: URL?, signedIn: Bool) -> Bool {
         guard signedIn, let url, let host = url.host() else {
             return false
@@ -186,7 +250,7 @@ struct ClaudeSignInSheet: View {
 /// The session's sign-in view. Reports its URL, which claude.ai changes
 /// without a navigation as it routes, and keeps popups (Google sign-in) in
 /// the same view rather than dropping them.
-private struct ClaudeSignInWebView: NSViewRepresentable {
+struct ClaudeSignInWebView: NSViewRepresentable {
     let session: ClaudeWebSession
     @Binding var url: URL?
 
@@ -220,8 +284,18 @@ private struct ClaudeSignInWebView: NSViewRepresentable {
             for navigationAction: WKNavigationAction,
             windowFeatures: WKWindowFeatures
         ) -> WKWebView? {
-            webView.load(navigationAction.request)
+            if Self.loadsInPlace(navigationAction.request.url) {
+                webView.load(navigationAction.request)
+            }
             return nil
+        }
+
+        /// A popup with no page to show would only blank the sign-in page.
+        nonisolated static func loadsInPlace(_ url: URL?) -> Bool {
+            guard let url, !url.absoluteString.isEmpty else {
+                return false
+            }
+            return url.absoluteString != "about:blank"
         }
     }
 }

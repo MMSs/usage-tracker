@@ -23,9 +23,6 @@ final class AppModel: ObservableObject {
     private let claudeUsage: AnthropicUsageFetching?
     /// The claude.ai sign-in as last read, for Settings; nil before the first read.
     @Published private(set) var claudeSignedIn: Bool?
-    /// Counts the sign-ins and sign-outs the session reported, so the sign-in
-    /// sheet can tell whether its sign-in already refreshed the half.
-    private(set) var claudeSignInChanges = 0
     private(set) var scheduler: RefreshScheduler!
     /// Set by the app delegate; opens the Settings window. A no-op until then.
     var presentSettings: (SettingsRequest) -> Void = { _ in }
@@ -137,20 +134,8 @@ final class AppModel: ObservableObject {
         claudeSession.onSignInChange = { [weak self] signedIn in
             UserDefaults.standard.set(signedIn, forKey: Self.claudeSignedInKey)
             self?.claudeSignedIn = signedIn
-            self?.claudeSignInChanges += 1
             Task { await Self.claudeSignInChanged(usage: claudeUsage, provider: anthropic) }
         }
-    }
-
-    /// A sign-in over cookies that were already there (say, after the server
-    /// expired them) changes no sign-in state, so nothing else refreshes the
-    /// half. It may be another account, so the half starts over as for any sign-in.
-    func claudeSignedInAgain() async {
-        guard let claudeUsage else {
-            return
-        }
-
-        await Self.claudeSignInChanged(usage: claudeUsage, provider: provider(.anthropic))
     }
 
     func start() {

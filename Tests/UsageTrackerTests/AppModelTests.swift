@@ -1366,22 +1366,9 @@ import Testing
         signedIn = true
         session.updateSignIn(true)
         #expect(model.claudeSignedIn == true)
-        #expect(model.claudeSignInChanges == 0)
 
         session.updateSignIn(false)
         #expect(model.claudeSignedIn == false)
-        #expect(model.claudeSignInChanges == 1)
-    }
-
-    /// A sign-in over cookies already there reports no change; the sheet asks for the refresh.
-    @Test func signingInAgainForgetsTheOrganizationsAndFetches() async {
-        signedIn = true
-        let model = makeModel(session: makeSession())
-
-        await model.claudeSignedInAgain()
-
-        #expect(usage.forgetCount == 1)
-        #expect(usage.fetchCount == 1)
     }
 
     @Test func cachedReportSurvivesLaunchWhileTheSignInIsRememberedButNotYetRead() {

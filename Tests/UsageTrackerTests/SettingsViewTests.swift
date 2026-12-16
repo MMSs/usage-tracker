@@ -357,6 +357,60 @@ import Testing
         #expect(ClaudeSignInRowState.signInAgainTitle == "Sign in again…")
     }
 
+    @Test func theExpiredStateOffersSignOutNextToSignInAgain() {
+        #expect(ClaudeSignInRowState.signInAgain.buttons == [.signOut, .signInAgain])
+        #expect(ClaudeSignInRowState.signedOut.buttons == [.signIn])
+        #expect(ClaudeSignInRowState.signedIn.buttons == [.signOut])
+        #expect(ClaudeSignInRowState.Action.signOut.title == "Sign out")
+    }
+
+    @Test func signingInFromExpiredSignsOutFirstAndOpensOnceSignedOutIsSeen() async {
+        var signOuts = 0
+        let flow = ClaudeSignInFlow { signOuts += 1 }
+
+        flow.signIn(from: .signInAgain, signedIn: true)
+        await Task.yield()
+        #expect(signOuts == 1)
+        #expect(flow.isSigningOut)
+        #expect(!flow.showsSheet)
+
+        flow.observe(signedIn: true)
+        #expect(!flow.showsSheet)
+        flow.observe(signedIn: false)
+        #expect(flow.showsSheet)
+        #expect(!flow.isSigningOut)
+    }
+
+    @Test func signingInWhileSignedOutOpensAtOnce() async {
+        var signOuts = 0
+        let flow = ClaudeSignInFlow { signOuts += 1 }
+
+        flow.signIn(from: .signedOut, signedIn: false)
+        #expect(flow.showsSheet)
+        flow.showsSheet = false
+        flow.signIn(from: .signInAgain, signedIn: false)
+        await Task.yield()
+        #expect(flow.showsSheet)
+        #expect(signOuts == 0)
+    }
+
+    @Test func signOutStaysBusyUntilSignedOutIsSeen() async {
+        let flow = ClaudeSignInFlow {}
+
+        flow.signOutTapped()
+        await Task.yield()
+        #expect(flow.isSigningOut)
+        flow.observe(signedIn: false)
+        #expect(!flow.isSigningOut)
+        #expect(!flow.showsSheet)
+    }
+
+    @Test func aBlankPopupIsNotLoaded() {
+        #expect(!ClaudeSignInWebView.Coordinator.loadsInPlace(nil))
+        #expect(!ClaudeSignInWebView.Coordinator.loadsInPlace(URL(string: "about:blank")))
+        #expect(ClaudeSignInWebView.Coordinator.loadsInPlace(URL(string: "https://accounts.google.com/o/oauth2/auth")))
+    }
+
     @Test func signInCompletesOnceClaudeLeavesTheLoginScreenWithACookie() {
         func done(_ url: String?, _ signedIn: Bool = true) -> Bool {
             ClaudeSignInSheet.isSignInComplete(url: url.flatMap { URL(string: $0) }, signedIn: signedIn)
