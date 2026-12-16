@@ -122,6 +122,7 @@ struct ClaudeSignInRow: View {
 /// left the login screen with a session cookie in place.
 struct ClaudeSignInSheet: View {
     static let size = CGSize(width: 480, height: 640)
+    static let note = "Google sign-in may not work here; the email code does."
 
     let session: ClaudeWebSession
     @ObservedObject var appModel: AppModel
@@ -136,6 +137,9 @@ struct ClaudeSignInSheet: View {
             ClaudeSignInWebView(session: session, url: $url)
             Divider()
             HStack {
+                Text(Self.note)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
                 Spacer()
                 Button("Cancel", role: .cancel) { dismiss() }
                     .keyboardShortcut(.cancelAction)
