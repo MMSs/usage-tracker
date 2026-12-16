@@ -97,6 +97,10 @@ final class ClaudeSignInFlow: ObservableObject {
 
     /// Fed each sign-in read; a signed-out one ends the sign-out.
     func observe(signedIn: Bool?) {
+        // A sign-out that finished late is still a sign-out.
+        if signedIn == false {
+            signOutFailed = false
+        }
         guard signedIn == false, isSigningOut else {
             return
         }

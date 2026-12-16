@@ -423,6 +423,18 @@ import Testing
         #expect(!flow.signOutFailed)
     }
 
+    @Test func aLateSignedOutReadClearsTheFailureMessage() async throws {
+        let flow = ClaudeSignInFlow(grace: .milliseconds(10)) {}
+
+        flow.signOutTapped()
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(flow.signOutFailed)
+
+        flow.observe(signedIn: false)
+        #expect(!flow.signOutFailed)
+        #expect(!flow.showsSheet)
+    }
+
     @Test func aBlankPopupIsNotLoaded() {
         #expect(!ClaudeSignInWebView.Coordinator.loadsInPlace(nil))
         #expect(!ClaudeSignInWebView.Coordinator.loadsInPlace(URL(string: "about:blank")))
