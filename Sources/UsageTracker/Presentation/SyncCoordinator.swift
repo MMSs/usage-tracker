@@ -90,7 +90,7 @@ final class SyncCoordinator: ObservableObject {
         self.localOnlyHalves = localOnlyHalves
         self.now = now
 
-        let choices = Self.allowed(preferences.choices, transport: transport, credentials: credentials)
+        let choices = Self.allowed(preferences.choices, transport: transport, credentials: credentials, localOnlyHalves: localOnlyHalves)
         if choices != preferences.choices {
             preferences.choices = choices
         }
@@ -120,9 +120,22 @@ final class SyncCoordinator: ObservableObject {
         return transport == nil ? Self.noICloudReason : Self.noKeychainReason
     }
 
-    /// The choices this build can honour.
-    private static func allowed(_ choices: SyncChoices, transport: SyncTransport?, credentials: SyncingCredentialStore?) -> SyncChoices {
+    /// The choices this build can honour. A provider with no half left to
+    /// share (every half kept on each Mac) is dropped, so a stale choice
+    /// neither keeps sync on nor sticks where Settings no longer offers it.
+    private static func allowed(
+        _ choices: SyncChoices,
+        transport: SyncTransport?,
+        credentials: SyncingCredentialStore?,
+        localOnlyHalves: (Provider) -> Set<Half>
+    ) -> SyncChoices {
         var allowed = choices
+        allowed.sharedProviders = allowed.sharedProviders.filter { provider in
+            let capabilities = ProviderRegistry.descriptor(for: provider).capabilities
+            let halves = [capabilities.hasSubscription ? Half.subscription : nil, capabilities.hasAPISpend ? .api : nil]
+                .compactMap { $0 }
+            return halves.contains { !localOnlyHalves(provider).contains($0) }
+        }
         if transport == nil {
             allowed.sharesSettings = false
         }
@@ -178,7 +191,7 @@ final class SyncCoordinator: ObservableObject {
     /// Joining takes what iCloud already holds over this Mac's own and
     /// uploads what iCloud lacks; leaving keeps local copies.
     private func change(to proposed: SyncChoices) async {
-        let new = Self.allowed(proposed, transport: transport, credentials: credentials)
+        let new = Self.allowed(proposed, transport: transport, credentials: credentials, localOnlyHalves: localOnlyHalves)
         guard new != choices else {
             return
         }

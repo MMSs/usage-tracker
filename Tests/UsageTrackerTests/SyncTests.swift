@@ -479,6 +479,30 @@ final class RecordingSyncDelegate: SyncApplying {
         #expect(sync.settingsUnavailableReason != nil)
     }
 
+    @Test func aProviderWithNothingLeftToShareIsDropped() {
+        let preferences = MemorySyncPreferencesStore(choices: SyncChoices(sharedProviders: [.cursor]), deviceID: "A")
+        let sync = SyncCoordinator(
+            transport: InMemorySyncTransport(server: server),
+            credentials: SyncingCredentialStore(local: MemoryCredentialStore(), shared: MemoryCredentialStore()),
+            preferences: preferences
+        )
+
+        #expect(sync.choices == .nothing)
+        #expect(sync.choices.isOff)
+        #expect(preferences.choices == .nothing)
+    }
+
+    @Test func aProviderWithAShareableHalfIsKept() {
+        let sync = SyncCoordinator(
+            transport: InMemorySyncTransport(server: server),
+            credentials: SyncingCredentialStore(local: MemoryCredentialStore(), shared: MemoryCredentialStore()),
+            preferences: MemorySyncPreferencesStore(choices: .everything, deviceID: "A")
+        )
+
+        #expect(sync.choices.sharedProviders == [.anthropic, .openai])
+        #expect(sync.choices.sharesSettings)
+    }
+
     @Test func signedOutOfICloudSaysSo() async {
         server.account = .noAccount
         let mac = await mac("A")
