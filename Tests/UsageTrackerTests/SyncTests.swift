@@ -95,6 +95,23 @@ struct SimulatedMac {
     }
 }
 
+@MainActor
+final class RecordingSyncDelegate: SyncApplying {
+    var adopted: [RefreshTarget] = []
+    var mergedHistory: [Provider] = []
+    var organizations: [Provider] = []
+
+    func syncedSettings() -> [SyncedSetting] { [] }
+    func applySynced(_ setting: SyncedSetting) {}
+    func sharedState(for target: RefreshTarget) -> SharedHalfState? { nil }
+    func adoptShared(_ state: SharedHalfState, for target: RefreshTarget) { adopted.append(target) }
+    func historySamples(for provider: Provider) -> [String: [UsageSample]] { [:] }
+    func mergeHistory(_ samples: [String: [UsageSample]], for provider: Provider) { mergedHistory.append(provider) }
+    func selectedOrganization(for provider: Provider) -> String? { nil }
+    func adoptOrganization(_ id: String?, for provider: Provider) { organizations.append(provider) }
+    func syncedCredentialsChanged() {}
+}
+
 @Suite @MainActor struct SyncTests {
     let server = InMemorySyncServer()
     let keychain = MemoryCredentialStore()
@@ -348,14 +365,70 @@ struct SimulatedMac {
         let first = await mac("A")
         let second = await mac("B")
 
-        let firstClaimed = await first.sync.claimSessionStart(.anthropic, within: 600)
-        let secondClaimed = await second.sync.claimSessionStart(.anthropic, within: 600)
+        let firstClaimed = await first.sync.claimSessionStart(.openai, within: 600)
+        let secondClaimed = await second.sync.claimSessionStart(.openai, within: 600)
         clock.advance(601)
-        let laterClaimed = await second.sync.claimSessionStart(.anthropic, within: 600)
+        let laterClaimed = await second.sync.claimSessionStart(.openai, within: 600)
 
         #expect(firstClaimed)
         #expect(!secondClaimed)
         #expect(laterClaimed)
+    }
+
+    @Test func anthropicSessionStartIsNotClaimed() async {
+        let first = await mac("A")
+
+        let claimed = await first.sync.claimSessionStart(.anthropic, within: 600)
+
+        #expect(claimed)
+        #expect(server.payload(SyncRecordName.session(.anthropic)) == nil)
+    }
+
+    // MARK: Local-only halves
+
+    @Test func anthropicSubscriptionIsNotShared() {
+        let choices = SyncChoices.everything
+
+        #expect(!choices.sharesUsage(of: RefreshTarget(provider: .anthropic, half: .subscription)))
+        #expect(choices.sharesUsage(of: RefreshTarget(provider: .anthropic, half: .api)))
+        #expect(!choices.sharesSubscriptionData(of: .anthropic))
+        #expect(choices.sharesSubscriptionData(of: .cursor))
+    }
+
+    @Test func anthropicSubscriptionFetchesLocally() async throws {
+        let target = RefreshTarget(provider: .anthropic, half: .subscription)
+        let first = await mac("A")
+        let state = SharedHalfState(report: makeReport(7), fetchedAt: clock.date, failure: nil, rateLimitedUntil: nil, retriesBlocked: false)
+        _ = server.put(SyncRecordName.usage(target), payload: try SyncCoding.encode(SyncEnvelope(device: "Z", stamp: clock.date, body: state)))
+        let before = server.entries.keys.sorted()
+
+        let decision = await first.sync.prepareScheduledFetch(target, interval: 600)
+        await first.sync.publishRefresh(target)
+
+        #expect(decision == .fetch)
+        #expect(server.entries.keys.sorted() == before)
+    }
+
+    @Test func ignoresRemoteAnthropicSubscriptionRecords() async throws {
+        let first = await mac("A")
+        let recorder = RecordingSyncDelegate()
+        first.sync.delegate = recorder
+        let subscription = RefreshTarget(provider: .anthropic, half: .subscription)
+        let api = RefreshTarget(provider: .anthropic, half: .api)
+        let state = SharedHalfState(report: makeReport(7), fetchedAt: clock.date, failure: nil, rateLimitedUntil: nil, retriesBlocked: false)
+        func put(_ name: String, _ body: some Codable) throws {
+            _ = server.put(name, payload: try SyncCoding.encode(SyncEnvelope(device: "Z", stamp: clock.date, body: body)))
+        }
+        try put(SyncRecordName.usage(subscription), state)
+        try put(SyncRecordName.usage(api), state)
+        try put(SyncRecordName.history(.anthropic), SharedHistory([:]))
+        try put(SyncRecordName.organization(.anthropic), SharedOrganization(id: "org"))
+
+        await first.sync.pull()
+
+        #expect(recorder.adopted == [api])
+        #expect(recorder.mergedHistory.isEmpty)
+        #expect(recorder.organizations.isEmpty)
     }
 
     // MARK: Availability

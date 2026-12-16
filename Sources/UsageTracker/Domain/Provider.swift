@@ -69,6 +69,9 @@ struct ProviderDescriptor: Identifiable, Sendable {
     let meterNames: MeterNames
     /// The provider's own page for each half's usage, linked under its section.
     var dashboards: [Half: URL] = [:]
+    /// Halves whose usage, history and organization never leave this Mac,
+    /// even for a provider shared through iCloud.
+    var localOnlyHalves: Set<Half> = []
 
     var subscriptionFields: [CredentialField] { fields.filter { $0.half == .subscription } }
     var apiFields: [CredentialField] { fields.filter { $0.half == .api } }
@@ -172,7 +175,8 @@ enum ProviderRegistry {
         dashboards: [
             .subscription: URL(string: "https://claude.ai/settings/usage")!,
             .api: URL(string: "https://platform.claude.com/cost")!,
-        ]
+        ],
+        localOnlyHalves: [.subscription]
     )
 
     private static let openai = ProviderDescriptor(

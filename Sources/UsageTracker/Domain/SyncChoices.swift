@@ -26,6 +26,19 @@ struct SyncChoices: Equatable, Sendable {
         sharedProviders.contains(provider)
     }
 
+    /// Whether the half's usage goes through iCloud: its provider is shared
+    /// and the half is not kept on each Mac.
+    func sharesUsage(of target: RefreshTarget) -> Bool {
+        sharesUsage(of: target.provider)
+            && !ProviderRegistry.descriptor(for: target.provider).localOnlyHalves.contains(target.half)
+    }
+
+    /// Whether the provider's subscription-side history, organization choice
+    /// and session starts go through iCloud.
+    func sharesSubscriptionData(of provider: Provider) -> Bool {
+        sharesUsage(of: RefreshTarget(provider: provider, half: .subscription))
+    }
+
     /// The single choice the app offered before providers were shared one by one.
     init?(legacyMode: String) {
         switch legacyMode {
