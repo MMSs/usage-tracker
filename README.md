@@ -203,7 +203,7 @@ message with the cheapest model, and deletes the chat. OpenAI sends the message
 in a ChatGPT Temporary chat, through the signed-in chatgpt.com page, and waits
 for the reply. If chatgpt.com asks to verify you're human, the start fails
 rather than working around it; if the page has changed, auto-start pauses until
-the app is updated.
+the app is updated (after two starts in a row find it changed).
 
 Auto-start sessions, in the Schedule section of the provider's Subscription
 tab, does the same as soon as the previous window ends. It is off by default, runs at most once per 10
@@ -212,15 +212,14 @@ and never while the credential is expired or erroring or the Subscription half
 is switched off. After three starts in a row that leave the session closed, it
 pauses until a refresh sees the session open; Start session still works.
 
-The default models are `claude-haiku-5-5` for Anthropic and `gpt-6-luna` for
-OpenAI. To use another model, set it and relaunch the app:
+The Anthropic start uses `claude-haiku-5-5`. To use another model, set it and
+relaunch the app:
 
 ```zsh
-defaults write com.mohabsam.usage-tracker sessionStart.model.openai <model id>
+defaults write com.mohabsam.usage-tracker sessionStart.model.anthropic <model id>
 ```
 
-Use `sessionStart.model.anthropic` for Anthropic, and `defaults delete` on the
-same key to restore the default. If claude.ai refuses its model, the app
+Use `defaults delete` on the same key to restore the default. If claude.ai refuses its model, the app
 retries once without naming one.
 
 ## Open at login
