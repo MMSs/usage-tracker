@@ -1289,3 +1289,110 @@ import Testing
         #expect(failureAlerts.count == 3, "only the plan usage half started a new streak")
     }
 }
+
+/// The claude.ai sign-in wiring: what the Anthropic subscription half does
+/// when the web session learns or changes its sign-in state.
+@Suite @MainActor struct ClaudeSignInWiringTests {
+    private final class StubUsage: AnthropicUsageFetching {
+        var forgetCount = 0
+        var error: FetchError = .unauthorized
+
+        func organizations() -> [AnthropicOrganizationsResponse.Organization] { [] }
+        func forgetOrganizations() { forgetCount += 1 }
+        func fetchSubscription(organizationID: String?) async throws -> AnthropicSubscriptionSnapshot { throw error }
+        func startSession(organizationID: String?, model: String) async throws { throw error }
+    }
+
+    let now = Date(timeIntervalSince1970: 1_000_000)
+    let inner = MemoryCredentialStore()
+    let cache = MemoryReportCache()
+    let history = MemoryUsageHistoryStore()
+    let selections = MemoryOrganizationSelectionStore()
+    private let usage = StubUsage()
+    let api = StubReportFetcher(result: .success(makeReport(7)))
+
+    private func makeProvider(isSignedIn: @escaping () -> Bool?) -> ProviderViewModel {
+        let store = WebSessionCredentialStore(inner: inner, isSignedIn: isSignedIn, signOut: {})
+        let now = now
+        return ProviderViewModel(
+            descriptor: ProviderRegistry.descriptor(for: .anthropic),
+            subscriptionFetcher: AnthropicSubscriptionReportService(
+                service: usage, selectionStore: selections, models: StubSessionModelStore()
+            ),
+            apiFetcher: api,
+            credentialStore: store, cache: cache, history: history, now: { now }
+        )
+    }
+
+    private func seedCache() {
+        cache.store(CachedReport(report: makeReport(42), fetchedAt: now), provider: .anthropic, half: .subscription)
+        selections.selections[.anthropic] = "org-a"
+    }
+
+    @Test func cachedReportSurvivesLaunchWhileSignInStateIsUnknown() {
+        seedCache()
+        let provider = makeProvider(isSignedIn: { nil })
+
+        #expect(provider.subscription?.report == makeReport(42))
+        #expect(provider.subscription?.status == .loading)
+        #expect(cache.cached(provider: .anthropic, half: .subscription) != nil)
+        #expect(selections.selections[.anthropic] == "org-a")
+    }
+
+    @Test func signedOutAtLaunchDropsWhatLaunchKept() async {
+        seedCache()
+        var signedIn: Bool?
+        let provider = makeProvider(isSignedIn: { signedIn })
+
+        signedIn = false
+        await AppModel.claudeSignInKnown(false, usage: usage, provider: provider)
+
+        #expect(provider.subscription?.status == .unconfigured)
+        #expect(cache.cached(provider: .anthropic, half: .subscription) == nil)
+        #expect(selections.selections[.anthropic] == nil)
+    }
+
+    @Test func signedInAtLaunchKeepsTheChoiceAndCache() async {
+        seedCache()
+        let provider = makeProvider(isSignedIn: { true })
+
+        await AppModel.claudeSignInKnown(true, usage: usage, provider: provider)
+
+        #expect(usage.forgetCount == 0)
+        #expect(selections.selections[.anthropic] == "org-a")
+        #expect(provider.subscription?.report == makeReport(42))
+    }
+
+    @Test func signOutClearsOrganizationAndReport() async {
+        seedCache()
+        var signedIn: Bool? = true
+        let provider = makeProvider(isSignedIn: { signedIn })
+        #expect(provider.subscription?.report != nil)
+
+        signedIn = false
+        await AppModel.claudeSignInChanged(usage: usage, provider: provider)
+
+        #expect(provider.subscription?.status == .unconfigured)
+        #expect(provider.subscription?.report == nil)
+        #expect(provider.subscription?.selectedOrganizationID == nil)
+        #expect(selections.selections[.anthropic] == nil)
+        #expect(usage.forgetCount == 1)
+        #expect(cache.cached(provider: .anthropic, half: .subscription) == nil)
+    }
+
+    @Test func webSessionUnauthorizedKeepsLastReport() async {
+        seedCache()
+        inner.values[CredentialKey(provider: .anthropic, fieldID: "admin-key")] = "sk-admin"
+        let provider = makeProvider(isSignedIn: { true })
+        await provider.refresh(.api, manual: true)
+        let apiStatus = provider.api?.status
+
+        await provider.refresh(.subscription, manual: true)
+
+        #expect(provider.subscription?.status == .expired)
+        #expect(provider.subscription?.report == makeReport(42))
+        #expect(cache.cached(provider: .anthropic, half: .subscription) != nil)
+        #expect(provider.api?.status == apiStatus)
+        #expect(provider.api?.status == .ready)
+    }
+}

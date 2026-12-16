@@ -627,6 +627,7 @@ final class AppModel: ObservableObject {
     private static func fetchers(
         for provider: Provider,
         organizationStore: OrganizationSelectionStoring,
+        claude: (usage: AnthropicUsageFetching, organizations: OrganizationSelectionStoring),
         credentialStore: CredentialStoring,
         models: SessionModelStoring
     ) -> (subscription: ReportFetching?, api: ReportFetching?) {
@@ -636,8 +637,8 @@ final class AppModel: ObservableObject {
         case .anthropic:
             (
                 AnthropicSubscriptionReportService(
-                    service: AnthropicUsageService(web: UnavailableClaudeWebRequester()),
-                    selectionStore: organizationStore,
+                    service: claude.usage,
+                    selectionStore: claude.organizations,
                     models: models
                 ),
                 AnthropicAPIReportService(service: AnthropicCostService())
@@ -655,16 +656,44 @@ final class AppModel: ObservableObject {
         }
     }
 
+    // MARK: claude.ai sign-in
+
+    /// The first cookie read finished. Signed in, the schedule fetches as
+    /// usual; signed out, the half drops what launch kept for it.
+    static func claudeSignInKnown(_ signedIn: Bool, usage: AnthropicUsageFetching, provider: ProviderViewModel) async {
+        guard !signedIn else {
+            return
+        }
+
+        await claudeSignInChanged(usage: usage, provider: provider)
+    }
+
+    /// A sign-in or sign-out. The organizations, the choice, the cache and
+    /// the history belonged to the previous account, if any: the half
+    /// forgets them, then fetches for the new one or shows it unconfigured.
+    static func claudeSignInChanged(usage: AnthropicUsageFetching, provider: ProviderViewModel) async {
+        usage.forgetOrganizations()
+        // Resets the scoped fetcher's choice, then refreshes or marks the half unconfigured.
+        await provider.credentialsChanged(half: .subscription)
+    }
+
     static func live() -> AppModel {
         // Before any store reads, so they see the migrated credentials and settings.
         IdentifierMigration.live().run()
 
         // Sync before the providers: with credentials shared they read the iCloud Keychain items.
         let localCredentials = KeychainCredentialStore()
-        let syncingCredentials = SyncEntitlements.hasKeychainSharing
-            ? SyncingCredentialStore(local: localCredentials, shared: KeychainCredentialStore(synchronizable: true))
-            : nil
-        let credentialStore: CredentialStoring = syncingCredentials ?? localCredentials
+        let sharedCredentials = SyncEntitlements.hasKeychainSharing ? KeychainCredentialStore(synchronizable: true) : nil
+        IdentifierMigration.removeLegacyClaudeSessionKey(local: localCredentials, shared: sharedCredentials, defaults: .standard)
+        let syncingCredentials = sharedCredentials.map { SyncingCredentialStore(local: localCredentials, shared: $0) }
+
+        // Each Mac signs in to claude.ai on its own; nothing of it is in Keychain or synced.
+        let claudeSession = ClaudeWebSession()
+        let credentialStore: CredentialStoring = WebSessionCredentialStore(
+            inner: syncingCredentials ?? localCredentials,
+            isSignedIn: { [weak claudeSession] in claudeSession?.signInState },
+            signOut: { [weak claudeSession] in Task { await claudeSession?.signOut() } }
+        )
         let sync = SyncCoordinator(
             transport: SyncEntitlements.hasCloudKit ? CloudKitSyncTransport(containerIdentifier: SyncEntitlements.containerIdentifier) : nil,
             credentials: syncingCredentials,
@@ -678,11 +707,15 @@ final class AppModel: ObservableObject {
         organizationStore.onChange = { [weak sync] provider, id in sync?.publishOrganization(id, for: provider) }
 
         let models = UserDefaultsSessionModelStore()
+        let claudeUsage = AnthropicUsageService(web: claudeSession)
+        // The claude.ai organization belongs to this Mac's sign-in, so its choice stays here.
+        let claudeOrganizations = UserDefaultsOrganizationSelectionStore()
 
         let providers = ProviderRegistry.all.map { descriptor in
             let fetchers = fetchers(
                 for: descriptor.id,
                 organizationStore: organizationStore,
+                claude: (claudeUsage, claudeOrganizations),
                 credentialStore: credentialStore,
                 models: models
             )
@@ -694,6 +727,15 @@ final class AppModel: ObservableObject {
                 cache: cache,
                 history: history
             )
+        }
+
+        if let anthropic = providers.first(where: { $0.id == .anthropic }) {
+            claudeSession.onSignInKnown = { signedIn in
+                Task { await claudeSignInKnown(signedIn, usage: claudeUsage, provider: anthropic) }
+            }
+            claudeSession.onSignInChange = { _ in
+                Task { await claudeSignInChanged(usage: claudeUsage, provider: anthropic) }
+            }
         }
 
         // Sparkle shows a "failed to start" alert without a feed, so builds made from source get no updater.
@@ -713,15 +755,5 @@ final class AppModel: ObservableObject {
             alertMonitor: AlertMonitor(notifier: SystemUsageNotifier(), store: UserDefaultsAlertStateStore()),
             sync: sync
         )
-    }
-}
-
-/// Temporary: stands in for the in-app sign-in bridge until the web view
-/// implementation replaces it, so the Anthropic subscription half reports an
-/// expired sign-in.
-@MainActor
-final class UnavailableClaudeWebRequester: ClaudeWebRequesting {
-    func send(_ request: ClaudeWebRequest) async throws -> ClaudeWebResponse {
-        throw FetchError.unauthorized
     }
 }

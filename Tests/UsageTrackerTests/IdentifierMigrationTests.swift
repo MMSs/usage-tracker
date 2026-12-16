@@ -5,7 +5,6 @@ import Testing
 
 @Suite struct IdentifierMigrationTests {
     private let cursorToken = CredentialKey(provider: .cursor, fieldID: "session-token")
-    private let anthropicSession = CredentialKey(provider: .anthropic, fieldID: "session-key")
     private let anthropicAdmin = CredentialKey(provider: .anthropic, fieldID: "admin-key")
 
     /// Runs `body` with an old and a new defaults domain, both isolated.
@@ -41,7 +40,6 @@ import Testing
     @Test func knownKeysAreEveryRegistryFieldExceptTheBudget() {
         let keys = IdentifierMigration.credentialKeys
         #expect(keys.contains(cursorToken))
-        #expect(keys.contains(anthropicSession))
         #expect(keys.contains(anthropicAdmin))
         #expect(!keys.contains { $0.fieldID == "api-budget" })
     }

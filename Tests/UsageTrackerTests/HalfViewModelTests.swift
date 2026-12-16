@@ -718,7 +718,7 @@ final class StubOrganizationScopedFetcher: ReportFetching, OrganizationScopedFet
     let cache = MemoryReportCache()
     let history = MemoryUsageHistoryStore()
     let fetcher = StubOrganizationScopedFetcher()
-    let key = CredentialKey(provider: .anthropic, fieldID: "session-key")
+    let key = CredentialKey(provider: .anthropic, fieldID: "claude-sign-in")
     let two = [AccountOrganization(id: "org-a", name: "Personal"), AccountOrganization(id: "org-b", name: "Team")]
 
     private func makeModel() -> HalfViewModel {
@@ -928,7 +928,7 @@ final class StubOrganizationScopedFetcher: ReportFetching, OrganizationScopedFet
 @Suite @MainActor struct OrganizationPickerRowTests {
     @Test func longOrganizationNamesStayWithinTheSettingsCard() async {
         let store = MemoryCredentialStore()
-        store.values[CredentialKey(provider: .anthropic, fieldID: "session-key")] = "sk"
+        store.values[CredentialKey(provider: .anthropic, fieldID: "claude-sign-in")] = "sk"
         let fetcher = StubOrganizationScopedFetcher()
         let long = String(repeating: "a very long organization name ", count: 6)
         fetcher.listing = [
@@ -954,7 +954,7 @@ final class StubOrganizationScopedFetcher: ReportFetching, OrganizationScopedFet
     let store = MemoryCredentialStore()
     let cache = MemoryReportCache()
     let fetcher = StubSessionFetcher(fetchResult: .success(makeReport()))
-    let key = CredentialKey(provider: .anthropic, fieldID: "session-key")
+    let key = CredentialKey(provider: .anthropic, fieldID: "claude-sign-in")
 
     private func makeModel(fetcher: ReportFetching? = nil, store: CredentialStoring? = nil) -> HalfViewModel {
         let now = now
@@ -973,7 +973,7 @@ final class StubOrganizationScopedFetcher: ReportFetching, OrganizationScopedFet
         let started = await model.startSession()
         #expect(started)
         #expect(fetcher.startCount == 1)
-        #expect(fetcher.startCredentials == [["session-key": "sk"]])
+        #expect(fetcher.startCredentials == [["claude-sign-in": "sk"]])
         #expect(fetcher.fetchCount == 1)
         #expect(model.sessionStart == .idle)
         #expect(model.status == .ready)
@@ -1053,7 +1053,7 @@ final class StubOrganizationScopedFetcher: ReportFetching, OrganizationScopedFet
     }
 
     @Test func aHalfThatCannotStartReturnsFalse() async {
-        store.values[CredentialKey(provider: .anthropic, fieldID: "session-key")] = "sk"
+        store.values[CredentialKey(provider: .anthropic, fieldID: "claude-sign-in")] = "sk"
         let plain = StubReportFetcher(result: .success(makeReport()))
         let model = makeModel(fetcher: plain)
 

@@ -18,11 +18,35 @@ struct IdentifierMigration {
     /// Launches that may retry a temporary Keychain failure before giving up.
     static let maxAttempts = 3
 
-    /// Every Keychain-backed field of every provider.
+    /// Every Keychain-backed field of every provider. A web sign-in keeps
+    /// nothing in Keychain, so neither this migration nor sync touches it.
     static let credentialKeys: [CredentialKey] = ProviderRegistry.all.flatMap { descriptor in
-        descriptor.fields.filter { $0.id != CredentialFieldView.budgetFieldID }.map {
+        descriptor.fields.filter { $0.id != CredentialFieldView.budgetFieldID && $0.entry == .pasted }.map {
             CredentialKey(provider: descriptor.id, fieldID: $0.id)
         }
+    }
+
+    /// The pasted claude.ai session key that the in-app sign-in replaced.
+    static let legacyAnthropicSessionKey = CredentialKey(provider: .anthropic, fieldID: "session-key")
+    static let didRemoveLegacyClaudeSessionKey = "didRemoveLegacyClaudeSessionKey"
+
+    /// Deletes the pasted claude.ai session key from this Mac's and the
+    /// shared Keychain, once. Deleting never reads the secret, so it never
+    /// prompts; a failure is logged by status and not retried.
+    static func removeLegacyClaudeSessionKey(local: CredentialStoring, shared: CredentialStoring?, defaults: UserDefaults) {
+        guard !defaults.bool(forKey: didRemoveLegacyClaudeSessionKey) else {
+            return
+        }
+
+        for store in [local, shared].compactMap({ $0 }) {
+            do {
+                try store.remove(legacyAnthropicSessionKey)
+            } catch {
+                Log.migration.error("\(legacyAnthropicSessionKey.account, privacy: .public): legacy key removal failed (\(describe(error), privacy: .public))")
+            }
+        }
+        defaults.set(true, forKey: didRemoveLegacyClaudeSessionKey)
+        Log.migration.info("legacy claude.ai session key removed")
     }
 
     let oldCredentials: CredentialStoring

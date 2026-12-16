@@ -29,6 +29,14 @@ struct HalfService: Equatable, Sendable {
     let host: String
 }
 
+/// How the user supplies a field's credential.
+enum CredentialEntry: Sendable {
+    /// Pasted into Settings and kept in Keychain.
+    case pasted
+    /// Signed in through an in-app web view; nothing is kept in Keychain.
+    case webSignIn
+}
+
 struct CredentialField: Identifiable, Equatable, Sendable {
     let id: String
     let half: Half
@@ -40,6 +48,7 @@ struct CredentialField: Identifiable, Equatable, Sendable {
     let copyChip: String?
     /// Checked before the value is saved.
     var format: CredentialFormat = .plain
+    var entry: CredentialEntry = .pasted
 }
 
 struct ProviderCapabilities: Equatable, Sendable {
@@ -132,17 +141,16 @@ enum ProviderRegistry {
         ),
         fields: [
             CredentialField(
-                id: "session-key",
+                id: "claude-sign-in",
                 half: .subscription,
-                title: "Session key",
+                title: "Claude account",
                 isMultiline: false,
                 helpSteps: [
-                    "Sign in to [claude.ai](https://claude.ai) in Chrome.",
-                    "Press **⌥⌘I** and open **Application › Cookies › claude.ai**.",
-                    "Copy the value of `sessionKey` (starts with `sk-ant-sid01-`) and paste it here.",
-                    "Note: signing out of claude.ai in that browser invalidates the key.",
+                    "Sign in with your email code; Google sign-in may not work in this window.",
+                    "Each Mac signs in on its own.",
                 ],
-                copyChip: "sessionKey"
+                copyChip: nil,
+                entry: .webSignIn
             ),
             CredentialField(
                 id: "admin-key",

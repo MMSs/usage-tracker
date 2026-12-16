@@ -47,7 +47,7 @@ import Testing
         let anthropic = ProviderRegistry.descriptor(for: .anthropic)
 
         #expect(SettingsHelp.fieldID(for: cursor, helpProvider: .cursor) == "session-token")
-        #expect(SettingsHelp.fieldID(for: anthropic, helpProvider: .anthropic) == "session-key")
+        #expect(SettingsHelp.fieldID(for: anthropic, helpProvider: .anthropic) == "claude-sign-in")
         #expect(SettingsHelp.fieldID(for: cursor, helpProvider: nil) == nil)
         #expect(SettingsHelp.fieldID(for: anthropic, helpProvider: .cursor) == nil)
     }
@@ -86,7 +86,7 @@ import Testing
         let anthropic = ProviderRegistry.descriptor(for: .anthropic)
 
         #expect(ProviderSettingsTab.holding(fieldID: "session-token", in: cursor) == .subscription)
-        #expect(ProviderSettingsTab.holding(fieldID: "session-key", in: anthropic) == .subscription)
+        #expect(ProviderSettingsTab.holding(fieldID: "claude-sign-in", in: anthropic) == .subscription)
         #expect(ProviderSettingsTab.holding(fieldID: "admin-key", in: anthropic) == .api)
         #expect(ProviderSettingsTab.holding(fieldID: "api-budget", in: anthropic) == .api)
         #expect(ProviderSettingsTab.holding(fieldID: "admin-key", in: cursor) == nil)

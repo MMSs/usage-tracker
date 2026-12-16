@@ -134,3 +134,24 @@ struct ClaudeWebSessionTests {
         )
     }
 }
+
+@MainActor
+struct ClaudeWebSessionSignInStateTests {
+    @Test func theFirstReadIsReportedAsKnownAndLaterOnesAsChanges() {
+        let session = ClaudeWebSession(dataStore: .nonPersistent(), loadFinished: nil, evaluate: { _, _ in nil }, isOnline: { true })
+        var known: [Bool] = []
+        var changes: [Bool] = []
+        session.onSignInKnown = { known.append($0) }
+        session.onSignInChange = { changes.append($0) }
+        #expect(session.signInState == nil)
+
+        session.updateSignIn(false)
+        #expect(session.signInState == false)
+        session.updateSignIn(false)
+        session.updateSignIn(true)
+        session.updateSignIn(false)
+
+        #expect(known == [false])
+        #expect(changes == [true, false])
+    }
+}

@@ -33,7 +33,7 @@ import Testing
     }
 
     @Test func refreshingOneHalfLeavesTheOther() async {
-        store.values[CredentialKey(provider: .anthropic, fieldID: "session-key")] = "sk"
+        store.values[CredentialKey(provider: .anthropic, fieldID: "claude-sign-in")] = "sk"
         store.values[CredentialKey(provider: .anthropic, fieldID: "admin-key")] = "adm"
         let model = makeModel(.anthropic, now: { t1 })
 
@@ -98,7 +98,7 @@ import Testing
     }
 
     @Test func settingsStatusHasALinePerFailingHalf() async {
-        store.values[CredentialKey(provider: .anthropic, fieldID: "session-key")] = "sk"
+        store.values[CredentialKey(provider: .anthropic, fieldID: "claude-sign-in")] = "sk"
         store.values[CredentialKey(provider: .anthropic, fieldID: "admin-key")] = "adm"
         subFetcher.result = .failure(.challenge)
         apiFetcher.result = .failure(.httpStatus(503))
@@ -138,7 +138,7 @@ import Testing
     }
 
     @Test func onlyTheSubscriptionHalfRecordsHistory() async {
-        store.values[CredentialKey(provider: .anthropic, fieldID: "session-key")] = "sk"
+        store.values[CredentialKey(provider: .anthropic, fieldID: "claude-sign-in")] = "sk"
         store.values[CredentialKey(provider: .anthropic, fieldID: "admin-key")] = "adm"
         let model = makeModel(.anthropic, now: { t1 })
         await model.refresh(manual: true)
@@ -148,7 +148,7 @@ import Testing
     }
 
     @Test func oneHalfFailingDoesNotStopTheOther() async {
-        store.values[CredentialKey(provider: .anthropic, fieldID: "session-key")] = "sk"
+        store.values[CredentialKey(provider: .anthropic, fieldID: "claude-sign-in")] = "sk"
         store.values[CredentialKey(provider: .anthropic, fieldID: "admin-key")] = "adm"
         subFetcher.result = .failure(.transport)
         let model = makeModel(.anthropic, now: { t1 })
@@ -158,7 +158,7 @@ import Testing
     }
 
     @Test func updatedAtIsTheOlderSuccess() async {
-        store.values[CredentialKey(provider: .anthropic, fieldID: "session-key")] = "sk"
+        store.values[CredentialKey(provider: .anthropic, fieldID: "claude-sign-in")] = "sk"
         store.values[CredentialKey(provider: .anthropic, fieldID: "admin-key")] = "adm"
         var clock = t1
         let model = makeModel(.anthropic, now: { clock })
@@ -175,7 +175,7 @@ import Testing
     /// The half waiting for an organization choice dropped its kept report, so
     /// its old time must not stand in for "Updated".
     @Test func updatedAtIgnoresAHalfWaitingForAnOrganization() async {
-        store.values[CredentialKey(provider: .anthropic, fieldID: "session-key")] = "sk"
+        store.values[CredentialKey(provider: .anthropic, fieldID: "claude-sign-in")] = "sk"
         store.values[CredentialKey(provider: .anthropic, fieldID: "admin-key")] = "adm"
         cache.store(CachedReport(report: makeReport(), fetchedAt: t1), provider: .anthropic, half: .subscription)
         let organizations = StubOrganizationScopedFetcher()
@@ -235,7 +235,7 @@ import Testing
     }
 
     private func refreshed(_ report: ProviderReport) async -> ProviderViewModel {
-        store.values[CredentialKey(provider: .anthropic, fieldID: "session-key")] = "sk"
+        store.values[CredentialKey(provider: .anthropic, fieldID: "claude-sign-in")] = "sk"
         subFetcher.fetchResult = .success(report)
         let model = makeModel()
         await model.refresh(manual: true)
@@ -252,7 +252,7 @@ import Testing
         let missing = await refreshed(sessionReport(resetsAt: nil, id: "weekly"))
         #expect(!missing.sessionIsClosed)
 
-        store.values[CredentialKey(provider: .anthropic, fieldID: "session-key")] = "sk"
+        store.values[CredentialKey(provider: .anthropic, fieldID: "claude-sign-in")] = "sk"
         subFetcher.fetchResult = .failure(.transport)
         let failed = makeModel()
         await failed.refresh(manual: true)

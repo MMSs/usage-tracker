@@ -76,7 +76,7 @@ import Testing
 
     @Test func fieldIDsAndHalvesMatchTheSpec() {
         let anthropic = ProviderRegistry.descriptor(for: .anthropic)
-        #expect(anthropic.subscriptionFields.map(\.id) == ["session-key"])
+        #expect(anthropic.subscriptionFields.map(\.id) == ["claude-sign-in"])
         #expect(anthropic.apiFields.map(\.id) == ["admin-key", "api-budget"])
 
         let openai = ProviderRegistry.descriptor(for: .openai)

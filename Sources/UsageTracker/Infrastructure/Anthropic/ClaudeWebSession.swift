@@ -32,6 +32,14 @@ final class ClaudeWebSession: ClaudeWebRequesting {
     private var loadTask: Task<Void, Never>?
 
     private(set) var isSignedIn = false
+    /// False until the first cookie read completes; until then `isSignedIn`
+    /// means nothing.
+    private(set) var isSignInKnown = false
+    /// The sign-in state, or nil before the first cookie read.
+    var signInState: Bool? { isSignInKnown ? isSignedIn : nil }
+    /// Called once, when the first cookie read completes.
+    var onSignInKnown: ((Bool) -> Void)?
+    /// Called on each later change: a sign-in or a sign-out.
     var onSignInChange: ((Bool) -> Void)?
 
     convenience init(dataStore: WKWebsiteDataStore = .default()) {
@@ -334,12 +342,20 @@ final class ClaudeWebSession: ClaudeWebRequesting {
         }
     }
 
-    private func updateSignIn(_ signedIn: Bool) {
-        guard signedIn != isSignedIn else {
+    /// Internal so tests can stand in for a cookie read.
+    func updateSignIn(_ signedIn: Bool) {
+        guard !isSignInKnown else {
+            guard signedIn != isSignedIn else {
+                return
+            }
+            isSignedIn = signedIn
+            onSignInChange?(signedIn)
             return
         }
+
+        isSignInKnown = true
         isSignedIn = signedIn
-        onSignInChange?(signedIn)
+        onSignInKnown?(signedIn)
     }
 
     private nonisolated static func isClaudeDomain(_ domain: String) -> Bool {

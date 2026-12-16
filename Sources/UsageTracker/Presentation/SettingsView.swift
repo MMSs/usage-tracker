@@ -619,7 +619,9 @@ struct ProviderSettingsView: View {
     @ViewBuilder
     private func halfSection(_ half: Half) -> some View {
         let enabled = halfEnabled(half)
-        let fields = half == .subscription ? provider.descriptor.subscriptionFields : provider.descriptor.apiFields
+        // A web sign-in has no value to paste; it gets its own row.
+        let fields = (half == .subscription ? provider.descriptor.subscriptionFields : provider.descriptor.apiFields)
+            .filter { $0.entry == .pasted }
 
         SettingsSection(title: nil) {
             SettingsRow(label: "Enabled", isLast: !enabled.wrappedValue) {
