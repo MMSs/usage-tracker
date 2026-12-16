@@ -26,35 +26,43 @@ struct IdentifierMigration {
         }
     }
 
-    /// The pasted claude.ai session key that the in-app sign-in replaced.
-    static let legacyAnthropicSessionKey = CredentialKey(provider: .anthropic, fieldID: "session-key")
-    static let didRemoveLegacyClaudeSessionKey = "didRemoveLegacyClaudeSessionKey"
+    /// The pasted credentials that the in-app sign-ins replaced.
+    static let legacyPastedCredentialKeys: [CredentialKey] = [
+        CredentialKey(provider: .anthropic, fieldID: "session-key"),
+        CredentialKey(provider: .cursor, fieldID: "session-token"),
+        CredentialKey(provider: .openai, fieldID: "auth-json"),
+    ]
+    /// Its own flag: a Mac that already ran the earlier claude.ai-only
+    /// cleanup still removes the Cursor and ChatGPT credentials.
+    static let didRemoveLegacyPastedCredentials = "didRemoveLegacyPastedCredentials"
 
-    /// Deletes the pasted claude.ai session key from this Mac's and the
-    /// shared Keychain, once. Deleting never reads the secret, so it never
-    /// prompts; a failure is logged by status and not retried.
+    /// Deletes the pasted credentials from this Mac's and the shared
+    /// Keychain, once. Deleting never reads a secret, so it never prompts; a
+    /// failure is logged by status and not retried.
     /// `previous` is the old bundle ID's service, which a copy left behind by
     /// an unfinished identifier migration may still hold. Each store is only
     /// deleted from, never read.
-    static func removeLegacyClaudeSessionKey(
+    static func removeLegacyPastedCredentials(
         local: CredentialStoring,
         shared: CredentialStoring?,
         previous: CredentialStoring? = nil,
         defaults: UserDefaults
     ) {
-        guard !defaults.bool(forKey: didRemoveLegacyClaudeSessionKey) else {
+        guard !defaults.bool(forKey: didRemoveLegacyPastedCredentials) else {
             return
         }
 
         for store in [local, shared, previous].compactMap({ $0 }) {
-            do {
-                try store.remove(legacyAnthropicSessionKey)
-            } catch {
-                Log.migration.error("\(legacyAnthropicSessionKey.account, privacy: .public): legacy key removal failed (\(describe(error), privacy: .public))")
+            for key in legacyPastedCredentialKeys {
+                do {
+                    try store.remove(key)
+                } catch {
+                    Log.migration.error("\(key.account, privacy: .public): legacy key removal failed (\(describe(error), privacy: .public))")
+                }
             }
         }
-        defaults.set(true, forKey: didRemoveLegacyClaudeSessionKey)
-        Log.migration.info("legacy claude.ai session key removed")
+        defaults.set(true, forKey: didRemoveLegacyPastedCredentials)
+        Log.migration.info("legacy pasted credentials removed")
     }
 
     let oldCredentials: CredentialStoring

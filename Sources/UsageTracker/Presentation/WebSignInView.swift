@@ -17,10 +17,10 @@ enum CredentialFieldPresentation: Equatable {
 }
 
 /// What the sign-in row offers.
-enum ClaudeSignInRowState: Equatable {
+enum WebSignInRowState: Equatable {
     case signedOut
     case signedIn
-    /// claude.ai turned the sign-in down (a 401): the half already says so.
+    /// The site turned the sign-in down (a 401): the half already says so.
     case signInAgain
 
     static func of(signedIn: Bool, status: HalfStatus) -> Self {
@@ -31,7 +31,10 @@ enum ClaudeSignInRowState: Equatable {
         return signedIn ? .signedIn : .signedOut
     }
 
-    static let signInTitle = "Sign in to Claude…"
+    static func signInTitle(for site: WebSite) -> String {
+        "Sign in to \(site.displayName)…"
+    }
+
     static let signInAgainTitle = "Sign in again…"
     static let signOutTitle = "Sign out"
     static let signedInText = "Signed in"
@@ -39,11 +42,11 @@ enum ClaudeSignInRowState: Equatable {
     enum Action: Hashable {
         case signIn, signInAgain, signOut
 
-        var title: String {
+        func title(for site: WebSite) -> String {
             switch self {
-            case .signIn: ClaudeSignInRowState.signInTitle
-            case .signInAgain: ClaudeSignInRowState.signInAgainTitle
-            case .signOut: ClaudeSignInRowState.signOutTitle
+            case .signIn: WebSignInRowState.signInTitle(for: site)
+            case .signInAgain: WebSignInRowState.signInAgainTitle
+            case .signOut: WebSignInRowState.signOutTitle
             }
         }
     }
@@ -63,7 +66,7 @@ enum ClaudeSignInRowState: Equatable {
 /// from a real signed-out state and its sign-in is reported as a change that
 /// refreshes the half. Sign out stays busy until signed-out is observed.
 @MainActor
-final class ClaudeSignInFlow: ObservableObject {
+final class WebSignInFlow: ObservableObject {
     @Published var showsSheet = false
     @Published private(set) var isSigningOut = false
     /// The cookie was still there after the sign-out and its grace period.
@@ -86,7 +89,7 @@ final class ClaudeSignInFlow: ObservableObject {
     }
 
     /// `signedIn` is the session's last read; nil before the first.
-    func signIn(from state: ClaudeSignInRowState, signedIn: Bool?) {
+    func signIn(from state: WebSignInRowState, signedIn: Bool?) {
         guard state == .signInAgain, signedIn != false else {
             showsSheet = true
             return
@@ -140,30 +143,34 @@ final class ClaudeSignInFlow: ObservableObject {
     }
 }
 
-/// The Claude account row: a button that opens the sign-in sheet, or the
+/// A site's account row: a button that opens the sign-in sheet, or the
 /// signed-in state with Sign out.
-struct ClaudeSignInRow: View {
+struct WebSignInRow: View {
     let field: CredentialField
-    let session: ClaudeWebSession
+    let session: WebSession
     @ObservedObject var appModel: AppModel
     @ObservedObject var half: HalfViewModel
     var opensHelp = false
 
     @State private var showsHelp: Bool
-    @StateObject private var flow: ClaudeSignInFlow
+    @StateObject private var flow: WebSignInFlow
 
-    init(field: CredentialField, session: ClaudeWebSession, appModel: AppModel, half: HalfViewModel, opensHelp: Bool = false) {
+    init(field: CredentialField, session: WebSession, appModel: AppModel, half: HalfViewModel, opensHelp: Bool = false) {
         self.field = field
         self.session = session
         self.appModel = appModel
         self.half = half
         self.opensHelp = opensHelp
         _showsHelp = State(initialValue: opensHelp)
-        _flow = StateObject(wrappedValue: ClaudeSignInFlow(signOut: { [weak session] in await session?.signOut() }))
+        _flow = StateObject(wrappedValue: WebSignInFlow(signOut: { [weak session] in await session?.signOut() }))
     }
 
-    private var state: ClaudeSignInRowState {
-        .of(signedIn: appModel.claudeSignedIn ?? half.isConfigured, status: half.status)
+    private var site: WebSite { session.site }
+
+    private var signedIn: Bool? { appModel.webSignInState(for: site.provider) }
+
+    private var state: WebSignInRowState {
+        .of(signedIn: signedIn ?? half.isConfigured, status: half.status)
     }
 
     var body: some View {
@@ -184,24 +191,24 @@ struct ClaudeSignInRow: View {
                 Spacer(minLength: 0)
 
                 if state == .signedIn {
-                    Text(ClaudeSignInRowState.signedInText)
+                    Text(WebSignInRowState.signedInText)
                         .foregroundStyle(.secondary)
                 }
 
                 ForEach(state.buttons, id: \.self) { button in
                     switch button {
                     case .signOut:
-                        Button(button.title) { flow.signOutTapped() }
+                        Button(button.title(for: site)) { flow.signOutTapped() }
                             .disabled(flow.isSigningOut)
                     case .signIn, .signInAgain:
-                        Button(button.title) { flow.signIn(from: state, signedIn: appModel.claudeSignedIn) }
+                        Button(button.title(for: site)) { flow.signIn(from: state, signedIn: signedIn) }
                             .disabled(flow.isSigningOut)
                     }
                 }
             }
 
             if flow.signOutFailed {
-                Text(ClaudeSignInFlow.signOutFailedText)
+                Text(WebSignInFlow.signOutFailedText)
                     .font(.caption)
                     .foregroundStyle(.red)
             }
@@ -215,23 +222,23 @@ struct ClaudeSignInRow: View {
                 showsHelp = true
             }
         }
-        .onChange(of: appModel.claudeSignedIn) { _, signedIn in
+        .onChange(of: signedIn) { _, signedIn in
             flow.observe(signedIn: signedIn)
         }
         .sheet(isPresented: $flow.showsSheet) {
-            ClaudeSignInSheet(session: session, appModel: appModel)
+            WebSignInSheet(session: session, appModel: appModel)
         }
     }
 }
 
-/// The claude.ai sign-in page in a sheet, opened only while signed out.
+/// The site's sign-in page in a sheet, opened only while signed out.
 /// Closes itself once signed in and off the login screen; the sign-in change
 /// the session reports refreshes the half.
-struct ClaudeSignInSheet: View {
+struct WebSignInSheet: View {
     static let size = CGSize(width: 480, height: 640)
     static let note = "Google sign-in may not work here; the email code does."
 
-    let session: ClaudeWebSession
+    let session: WebSession
     @ObservedObject var appModel: AppModel
     @Environment(\.dismiss) private var dismiss
 
@@ -240,7 +247,7 @@ struct ClaudeSignInSheet: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            ClaudeSignInWebView(session: session, url: $url)
+            WebSignInWebView(session: session, url: $url)
             Divider()
             HStack {
                 Text(Self.note)
@@ -254,11 +261,12 @@ struct ClaudeSignInSheet: View {
         }
         .frame(width: Self.size.width, height: Self.size.height)
         .onChange(of: url) { checkSignIn() }
-        .onChange(of: appModel.claudeSignedIn) { checkSignIn() }
+        .onChange(of: appModel.webSignInState(for: session.site.provider)) { checkSignIn() }
     }
 
     private func checkSignIn() {
-        guard !didFinish, Self.isSignInComplete(url: url, signedIn: appModel.claudeSignedIn == true) else {
+        let signedIn = appModel.webSignInState(for: session.site.provider) == true
+        guard !didFinish, Self.isSignInComplete(url: url, signedIn: signedIn, site: session.site) else {
             return
         }
 
@@ -266,27 +274,22 @@ struct ClaudeSignInSheet: View {
         dismiss()
     }
 
-    /// Signed in, and claude.ai shows a page past the login screen. A Google
+    /// Signed in, and the site shows a page past its login screen. A Google
     /// page or no page at all counts as still signing in.
-    static func isSignInComplete(url: URL?, signedIn: Bool) -> Bool {
-        guard signedIn, let url, let host = url.host() else {
+    static func isSignInComplete(url: URL?, signedIn: Bool, site: WebSite) -> Bool {
+        guard signedIn, let url, let host = url.host(), site.owns(host) else {
             return false
         }
 
-        guard host == "claude.ai" || host.hasSuffix(".claude.ai") else {
-            return false
-        }
-
-        let path = url.path()
-        return !(path == "/login" || path.hasPrefix("/login/") || path.hasPrefix("/magic-link"))
+        return !site.isLoginPath(url.path())
     }
 }
 
-/// The session's sign-in view. Reports its URL, which claude.ai changes
+/// The session's sign-in view. Reports its URL, which the site changes
 /// without a navigation as it routes, and keeps popups (Google sign-in) in
 /// the same view rather than dropping them.
-struct ClaudeSignInWebView: NSViewRepresentable {
-    let session: ClaudeWebSession
+struct WebSignInWebView: NSViewRepresentable {
+    let session: WebSession
     @Binding var url: URL?
 
     func makeCoordinator() -> Coordinator {

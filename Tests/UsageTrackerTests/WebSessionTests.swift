@@ -4,9 +4,9 @@ import WebKit
 @testable import UsageTracker
 
 @MainActor
-struct ClaudeWebSessionTests {
+struct WebSessionTests {
     @Test func fetchScriptUsesRelativeApiPathAndIncludesCredentials() {
-        let script = ClaudeWebSession.fetchScript()
+        let script = WebSession.fetchScript(apiPrefix: WebSite.claude.apiPrefix)
 
         #expect(script.contains("\"/api/\" + path"))
         #expect(script.contains("credentials: \"include\""))
@@ -16,7 +16,8 @@ struct ClaudeWebSessionTests {
     @Test func requestWaitsForInitialLoad() async throws {
         let (loadFinished, finishLoad) = AsyncStream<Void>.makeStream()
         var evaluated: [[String: Any]] = []
-        let session = ClaudeWebSession(
+        let session = WebSession(
+            site: .claude,
             dataStore: .nonPersistent(),
             loadFinished: loadFinished,
             evaluate: { _, arguments in
@@ -30,7 +31,7 @@ struct ClaudeWebSessionTests {
             },
             isOnline: { true }
         )
-        let request = ClaudeWebRequest(path: "organizations", method: "GET", body: nil, accept: "application/json")
+        let request = WebRequest(path: "organizations", method: "GET", body: nil, accept: "application/json")
 
         let task = Task { try await session.send(request) }
         for _ in 0..<5 { await Task.yield() }
@@ -49,21 +50,22 @@ struct ClaudeWebSessionTests {
     @Test func networkFailureIsOfflineWhenReachabilitySaysSo() async {
         let session = Self.failingSession(isOnline: false)
         await #expect(throws: FetchError.offline) {
-            try await session.send(ClaudeWebRequest(path: "x", method: "GET", body: nil, accept: "*/*"))
+            try await session.send(WebRequest(path: "x", method: "GET", body: nil, accept: "*/*"))
         }
     }
 
     @Test func networkFailureIsTransportWhenOnline() async {
         let session = Self.failingSession(isOnline: true)
         await #expect(throws: FetchError.transport) {
-            try await session.send(ClaudeWebRequest(path: "x", method: "GET", body: nil, accept: "*/*"))
+            try await session.send(WebRequest(path: "x", method: "GET", body: nil, accept: "*/*"))
         }
     }
 
     @Test func errorStatusIsReturnedWithRetryAfterForTheCallerToCheck() async throws {
         let (loadFinished, finishLoad) = AsyncStream<Void>.makeStream()
         finishLoad.yield()
-        let session = ClaudeWebSession(
+        let session = WebSession(
+            site: .claude,
             dataStore: .nonPersistent(),
             loadFinished: loadFinished,
             evaluate: { _, _ in
@@ -72,7 +74,7 @@ struct ClaudeWebSessionTests {
             isOnline: { true }
         )
 
-        let response = try await session.send(ClaudeWebRequest(path: "x", method: "GET", body: nil, accept: "*/*"))
+        let response = try await session.send(WebRequest(path: "x", method: "GET", body: nil, accept: "*/*"))
 
         #expect(response.status == 429)
         #expect(response.retryAfter == "120")
@@ -82,13 +84,13 @@ struct ClaudeWebSessionTests {
     @Test func stalledLoadTimesOutAsTransport() async {
         let session = Self.neverLoadingSession(timeout: .milliseconds(50))
         await #expect(throws: FetchError.transport) {
-            try await session.send(ClaudeWebRequest(path: "x", method: "GET", body: nil, accept: "*/*"))
+            try await session.send(WebRequest(path: "x", method: "GET", body: nil, accept: "*/*"))
         }
     }
 
     @Test func stalledLoadIsRestartedAfterTimeout() async {
         let session = Self.neverLoadingSession(timeout: .milliseconds(50))
-        let request = ClaudeWebRequest(path: "x", method: "GET", body: nil, accept: "*/*")
+        let request = WebRequest(path: "x", method: "GET", body: nil, accept: "*/*")
 
         _ = try? await session.send(request)
         #expect(session.loadRestarts == 1)
@@ -99,7 +101,7 @@ struct ClaudeWebSessionTests {
     @Test func cancellingAWaitingRequestThrowsCancellation() async {
         let session = Self.neverLoadingSession(timeout: .seconds(60))
         let task = Task {
-            try await session.send(ClaudeWebRequest(path: "x", method: "GET", body: nil, accept: "*/*"))
+            try await session.send(WebRequest(path: "x", method: "GET", body: nil, accept: "*/*"))
         }
         for _ in 0..<5 { await Task.yield() }
         task.cancel()
@@ -109,9 +111,10 @@ struct ClaudeWebSessionTests {
         }
     }
 
-    private static func neverLoadingSession(timeout: Duration) -> ClaudeWebSession {
+    private static func neverLoadingSession(timeout: Duration) -> WebSession {
         let (loadFinished, _) = AsyncStream<Void>.makeStream()
-        return ClaudeWebSession(
+        return WebSession(
+            site: .claude,
             dataStore: .nonPersistent(),
             loadFinished: loadFinished,
             evaluate: { _, _ in
@@ -123,10 +126,11 @@ struct ClaudeWebSessionTests {
         )
     }
 
-    private static func failingSession(isOnline: Bool) -> ClaudeWebSession {
+    private static func failingSession(isOnline: Bool) -> WebSession {
         let (loadFinished, finishLoad) = AsyncStream<Void>.makeStream()
         finishLoad.yield()
-        return ClaudeWebSession(
+        return WebSession(
+            site: .claude,
             dataStore: .nonPersistent(),
             loadFinished: loadFinished,
             evaluate: { _, _ in ["networkError": "TypeError: Load failed"] as [String: Any] },
@@ -136,9 +140,9 @@ struct ClaudeWebSessionTests {
 }
 
 @MainActor
-struct ClaudeWebSessionSignInStateTests {
+struct WebSessionSignInStateTests {
     @Test func theFirstReadIsReportedAsKnownAndLaterOnesAsChanges() {
-        let session = ClaudeWebSession(dataStore: .nonPersistent(), loadFinished: nil, evaluate: { _, _ in nil }, isOnline: { true })
+        let session = WebSession(site: .claude, dataStore: .nonPersistent(), loadFinished: nil, evaluate: { _, _ in nil }, isOnline: { true })
         var known: [Bool] = []
         var changes: [Bool] = []
         session.onSignInKnown = { known.append($0) }
@@ -153,5 +157,28 @@ struct ClaudeWebSessionSignInStateTests {
 
         #expect(known == [false])
         #expect(changes == [true, false])
+    }
+}
+
+@MainActor
+struct WebSiteTests {
+    @Test func signOutRemovesOnlyThatSitesRecords() {
+        let records = ["claude.ai", "www.claude.ai", "cursor.com", "cursor.sh", "chatgpt.com", "auth.openai.com", "google.com", "notclaude.ai"]
+
+        #expect(WebSite.claude.ownedRecordNames(records) == ["claude.ai", "www.claude.ai"])
+        #expect(WebSite.cursor.ownedRecordNames(records) == ["cursor.com", "cursor.sh"])
+        #expect(WebSite.chatGPT.ownedRecordNames(records) == ["chatgpt.com", "auth.openai.com"])
+    }
+
+    @Test func signInCookieMatchesNameOrPrefixOnTheSitesDomains() {
+        #expect(WebSite.claude.isSignInCookie(name: "sessionKey", domain: ".claude.ai"))
+        #expect(!WebSite.claude.isSignInCookie(name: "sessionKey", domain: "cursor.com"))
+        #expect(!WebSite.claude.isSignInCookie(name: "sessionKeyX", domain: "claude.ai"))
+        #expect(WebSite.chatGPT.isSignInCookie(name: "__Secure-next-auth.session-token.0", domain: ".chatgpt.com"))
+        #expect(WebSite.cursor.isSignInCookie(name: "WorkosCursorSessionToken", domain: "cursor.com"))
+    }
+
+    @Test func fetchScriptUsesTheSitesApiPrefix() {
+        #expect(WebSession.fetchScript(apiPrefix: WebSite.chatGPT.apiPrefix).contains("\"/backend-api/\" + path"))
     }
 }

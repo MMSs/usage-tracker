@@ -25,38 +25,68 @@ import Testing
 
     @Test func migrationRemovesLegacySessionKey() {
         withIsolatedDefaults { defaults in
-            let key = IdentifierMigration.legacyAnthropicSessionKey
+            let keys = IdentifierMigration.legacyPastedCredentialKeys
+            let key = CredentialKey(provider: .anthropic, fieldID: "session-key")
             let local = MemoryCredentialStore()
             let shared = MemoryCredentialStore()
             local.values[key] = "sk-local"
             shared.values[key] = "sk-shared"
 
-            IdentifierMigration.removeLegacyClaudeSessionKey(local: local, shared: shared, defaults: defaults)
+            IdentifierMigration.removeLegacyPastedCredentials(local: local, shared: shared, defaults: defaults)
             #expect(local.values.isEmpty)
             #expect(shared.values.isEmpty)
-            #expect(defaults.bool(forKey: IdentifierMigration.didRemoveLegacyClaudeSessionKey))
+            #expect(defaults.bool(forKey: IdentifierMigration.didRemoveLegacyPastedCredentials))
 
-            IdentifierMigration.removeLegacyClaudeSessionKey(local: local, shared: shared, defaults: defaults)
-            #expect(local.removedKeys == [key])
-            #expect(shared.removedKeys == [key])
+            IdentifierMigration.removeLegacyPastedCredentials(local: local, shared: shared, defaults: defaults)
+            #expect(local.removedKeys == keys)
+            #expect(shared.removedKeys == keys)
         }
     }
 
     @Test func legacySessionKeyRemovalAlsoDeletesFromThePreviousBundleService() {
         withIsolatedDefaults { defaults in
-            let key = IdentifierMigration.legacyAnthropicSessionKey
+            let keys = IdentifierMigration.legacyPastedCredentialKeys
+            let key = CredentialKey(provider: .anthropic, fieldID: "session-key")
             let local = MemoryCredentialStore()
             let previous = MemoryCredentialStore()
             previous.values[key] = "sk-previous"
 
-            IdentifierMigration.removeLegacyClaudeSessionKey(local: local, shared: nil, previous: previous, defaults: defaults)
+            IdentifierMigration.removeLegacyPastedCredentials(local: local, shared: nil, previous: previous, defaults: defaults)
             #expect(previous.values.isEmpty)
-            #expect(previous.removedKeys == [key])
+            #expect(previous.removedKeys == keys)
 
             // The same flag covers it: a later launch touches nothing.
             previous.values[key] = "sk-previous"
-            IdentifierMigration.removeLegacyClaudeSessionKey(local: local, shared: nil, previous: previous, defaults: defaults)
-            #expect(previous.removedKeys == [key])
+            IdentifierMigration.removeLegacyPastedCredentials(local: local, shared: nil, previous: previous, defaults: defaults)
+            #expect(previous.removedKeys == keys)
+        }
+    }
+
+    @Test func legacyPastedCredentialsRemovedOnceEvenAfterClaudeCleanup() {
+        withIsolatedDefaults { defaults in
+            // The earlier claude.ai-only cleanup already ran on this Mac.
+            defaults.set(true, forKey: "didRemoveLegacyClaudeSessionKey")
+            let keys = IdentifierMigration.legacyPastedCredentialKeys
+            #expect(Set(keys) == [
+                CredentialKey(provider: .anthropic, fieldID: "session-key"),
+                CredentialKey(provider: .cursor, fieldID: "session-token"),
+                CredentialKey(provider: .openai, fieldID: "auth-json"),
+            ])
+            let stores = [MemoryCredentialStore(), MemoryCredentialStore(), MemoryCredentialStore()]
+            for store in stores {
+                for key in keys { store.values[key] = "secret" }
+            }
+
+            IdentifierMigration.removeLegacyPastedCredentials(local: stores[0], shared: stores[1], previous: stores[2], defaults: defaults)
+            for store in stores {
+                #expect(store.values.isEmpty)
+            }
+            #expect(defaults.bool(forKey: IdentifierMigration.didRemoveLegacyPastedCredentials))
+
+            IdentifierMigration.removeLegacyPastedCredentials(local: stores[0], shared: stores[1], previous: stores[2], defaults: defaults)
+            for store in stores {
+                #expect(store.removedKeys == keys)
+            }
         }
     }
 
@@ -64,7 +94,7 @@ import Testing
         let inner = MemoryCredentialStore()
         var signedIn = true
         var signOuts = 0
-        let store = WebSessionCredentialStore(inner: inner, isSignedIn: { signedIn }, signOut: { signOuts += 1 })
+        let store = WebSessionCredentialStore(inner: inner, isSignedIn: { _ in signedIn }, signOut: { _ in signOuts += 1 })
         let web = CredentialKey(provider: .anthropic, fieldID: "claude-sign-in")
         let admin = CredentialKey(provider: .anthropic, fieldID: "admin-key")
 

@@ -660,8 +660,8 @@ struct ProviderSettingsView: View {
     private func credentialRow(_ field: CredentialField) -> some View {
         switch CredentialFieldPresentation.of(field) {
         case .signIn:
-            if let session = appModel.claudeSession, let half = provider.half(field.half) {
-                ClaudeSignInRow(field: field, session: session, appModel: appModel, half: half, opensHelp: field.id == helpFieldID)
+            if let session = appModel.webSessions[provider.id], let half = provider.half(field.half) {
+                WebSignInRow(field: field, session: session, appModel: appModel, half: half, opensHelp: field.id == helpFieldID)
             }
         case .textField:
             CredentialFieldView(

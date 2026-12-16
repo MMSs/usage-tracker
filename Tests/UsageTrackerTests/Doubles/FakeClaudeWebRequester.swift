@@ -8,10 +8,10 @@ import Foundation
 /// and a request from a cancelled task throws `CancellationError`, as the
 /// real bridge does.
 @MainActor
-final class FakeClaudeWebRequester: ClaudeWebRequesting {
-    private(set) var requests: [ClaudeWebRequest] = []
+final class FakeWebRequester: WebRequesting {
+    private(set) var requests: [WebRequest] = []
     /// Requests that were answered rather than cancelled.
-    private(set) var sent: [ClaudeWebRequest] = []
+    private(set) var sent: [WebRequest] = []
     let gate = SuspendedGate()
     private(set) var isHolding = false
     var heldSuffix: String?
@@ -30,7 +30,7 @@ final class FakeClaudeWebRequester: ClaudeWebRequesting {
             .sorted { $0.suffix.count > $1.suffix.count }
     }
 
-    func send(_ request: ClaudeWebRequest) async throws -> ClaudeWebResponse {
+    func send(_ request: WebRequest) async throws -> WebResponse {
         requests.append(request)
         if let heldSuffix, request.path.hasSuffix(heldSuffix) {
             isHolding = true
@@ -53,9 +53,9 @@ final class FakeClaudeWebRequester: ClaudeWebRequesting {
 
         switch response {
         case let .ok(json):
-            return ClaudeWebResponse(status: 200, contentType: "application/json", data: Data(json.utf8))
+            return WebResponse(status: 200, contentType: "application/json", data: Data(json.utf8))
         case let .status(code, headers):
-            return ClaudeWebResponse(status: code, contentType: headers["Content-Type"], data: Data(), retryAfter: headers["Retry-After"])
+            return WebResponse(status: code, contentType: headers["Content-Type"], data: Data(), retryAfter: headers["Retry-After"])
         }
     }
 }

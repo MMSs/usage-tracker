@@ -1294,7 +1294,7 @@ import Testing
 /// when the web session learns or changes its sign-in state. `signedIn`
 /// plays the store's answer: the remembered state until the first cookie
 /// read, the session's after.
-@Suite @MainActor final class ClaudeSignInWiringTests {
+@Suite @MainActor final class WebSignInWiringTests {
     private final class StubUsage: AnthropicUsageFetching {
         var forgetCount = 0
         var fetchCount = 0
@@ -1319,7 +1319,7 @@ import Testing
     var signedIn = false
 
     private func makeProvider() -> ProviderViewModel {
-        let store = WebSessionCredentialStore(inner: inner, isSignedIn: { [unowned self] in signedIn }, signOut: {})
+        let store = WebSessionCredentialStore(inner: inner, isSignedIn: { [unowned self] _ in signedIn }, signOut: { _ in })
         let now = now
         return ProviderViewModel(
             descriptor: ProviderRegistry.descriptor(for: .anthropic),
@@ -1336,7 +1336,7 @@ import Testing
         selections.selections[.anthropic] = "org-a"
     }
 
-    private func makeModel(session: ClaudeWebSession) -> AppModel {
+    private func makeModel(session: WebSession) -> AppModel {
         AppModel(
             providers: [makeProvider()],
             credentialStore: inner,
@@ -1346,29 +1346,51 @@ import Testing
             loginItem: .stub(),
             sleepObserver: ControllableSleepObserver(),
             networkObserver: ControllableNetworkObserver(),
-            claudeSession: session,
+            webSessions: [.anthropic: session],
             claudeUsage: usage
         )
     }
 
-    private func makeSession() -> ClaudeWebSession {
-        ClaudeWebSession(
-            dataStore: .nonPersistent(), loadFinished: AsyncStream { _ in }, evaluate: { _, _ in nil }, isOnline: { true }
+    private func makeSession() -> WebSession {
+        WebSession(
+            site: .claude, dataStore: .nonPersistent(), loadFinished: AsyncStream { _ in }, evaluate: { _, _ in nil }, isOnline: { true }
         )
     }
 
     @Test func theModelPublishesTheSessionsSignIn() {
-        defer { UserDefaults.standard.removeObject(forKey: AppModel.claudeSignedInKey) }
+        defer { UserDefaults.standard.removeObject(forKey: AppModel.webSignedInKey(for: .anthropic)) }
         let session = makeSession()
         let model = makeModel(session: session)
-        #expect(model.claudeSignedIn == nil)
+        #expect(model.webSignInState(for: .anthropic) == nil)
 
         signedIn = true
         session.updateSignIn(true)
-        #expect(model.claudeSignedIn == true)
+        #expect(model.webSignInState(for: .anthropic) == true)
+        #expect(UserDefaults.standard.object(forKey: "webSignedIn.anthropic") as? Bool == true)
 
         session.updateSignIn(false)
-        #expect(model.claudeSignedIn == false)
+        #expect(model.webSignInState(for: .anthropic) == false)
+        #expect(model.webSignInState(for: .cursor) == nil)
+    }
+
+    @Test func claudeHintMigratesToPerProviderKey() {
+        withIsolatedDefaults { defaults in
+            defaults.set(true, forKey: "claudeSignedIn")
+
+            AppModel.migrateSignInHint(defaults: defaults)
+            #expect(defaults.object(forKey: "webSignedIn.anthropic") as? Bool == true)
+            #expect(defaults.object(forKey: "claudeSignedIn") == nil)
+
+            // Once: a later value under the new key is not overwritten.
+            defaults.set(false, forKey: "webSignedIn.anthropic")
+            AppModel.migrateSignInHint(defaults: defaults)
+            #expect(defaults.object(forKey: "webSignedIn.anthropic") as? Bool == false)
+
+            // An existing new key wins over a stray old one.
+            defaults.set(true, forKey: "claudeSignedIn")
+            AppModel.migrateSignInHint(defaults: defaults)
+            #expect(defaults.object(forKey: "webSignedIn.anthropic") as? Bool == false)
+        }
     }
 
     @Test func cachedReportSurvivesLaunchWhileTheSignInIsRememberedButNotYetRead() {
@@ -1396,7 +1418,7 @@ import Testing
         let provider = makeProvider()
 
         signedIn = false
-        await AppModel.claudeSignInKnown(false, usage: usage, provider: provider)
+        await AppModel.webSignInKnown(false, provider: provider) { await AppModel.claudeSignInChanged(usage: usage, provider: provider) }
 
         #expect(provider.subscription?.status == .unconfigured)
         #expect(!provider.isConfigured)
@@ -1410,7 +1432,7 @@ import Testing
         signedIn = true
         let provider = makeProvider()
 
-        await AppModel.claudeSignInKnown(true, usage: usage, provider: provider)
+        await AppModel.webSignInKnown(true, provider: provider) { await AppModel.claudeSignInChanged(usage: usage, provider: provider) }
 
         #expect(usage.forgetCount == 0)
         #expect(usage.fetchCount == 0)
@@ -1422,7 +1444,7 @@ import Testing
         let provider = makeProvider()
 
         signedIn = true
-        await AppModel.claudeSignInKnown(true, usage: usage, provider: provider)
+        await AppModel.webSignInKnown(true, provider: provider) { await AppModel.claudeSignInChanged(usage: usage, provider: provider) }
 
         #expect(usage.fetchCount == 1)
         #expect(provider.subscription?.isConfigured == true)

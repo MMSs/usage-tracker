@@ -23,12 +23,12 @@ struct AnthropicUsageServiceTests {
         return routes
     }
 
-    private func count(_ client: FakeClaudeWebRequester, suffix: String) -> Int {
+    private func count(_ client: FakeWebRequester, suffix: String) -> Int {
         client.requests.filter { "/\($0.path)".hasSuffix(suffix) }.count
     }
 
     @Test func sendsNoSpoofedHeaders() async throws {
-        let client = FakeClaudeWebRequester(routes: try routes())
+        let client = FakeWebRequester(routes: try routes())
         let service = AnthropicUsageService(web: client)
 
         _ = try await service.fetchSubscription()
@@ -36,7 +36,7 @@ struct AnthropicUsageServiceTests {
         let organizations = try #require(client.requests.first { $0.path == "organizations" })
         let usage = try #require(client.requests.first { $0.path.hasSuffix("/usage") })
         for request in [organizations, usage] {
-            #expect(request == ClaudeWebRequest(path: request.path, method: "GET", body: nil, accept: "application/json"))
+            #expect(request == WebRequest(path: request.path, method: "GET", body: nil, accept: "application/json"))
         }
         #expect(organizations.path == "organizations")
         #expect(usage.path == "organizations/3f1c2a9e-7b4d-4e8a-9c61-0d2f5b8a7e14/usage")
@@ -46,7 +46,7 @@ struct AnthropicUsageServiceTests {
     func unauthorizedMapsToFetchErrorUnauthorized(status: Int) async throws {
         var routes = try routes()
         routes["/organizations"] = .status(status, headers: ["Content-Type": "application/json"])
-        let service = AnthropicUsageService(web: FakeClaudeWebRequester(routes: routes))
+        let service = AnthropicUsageService(web: FakeWebRequester(routes: routes))
 
         await #expect(throws: FetchError.unauthorized) {
             try await service.fetchSubscription()
@@ -56,7 +56,7 @@ struct AnthropicUsageServiceTests {
     @Test func tooManyRequestsBacksOffUntilRetryAfter() async throws {
         var routes = try routes()
         routes["/usage"] = .status(429, headers: ["Retry-After": "120"])
-        let service = AnthropicUsageService(web: FakeClaudeWebRequester(routes: routes))
+        let service = AnthropicUsageService(web: FakeWebRequester(routes: routes))
 
         do {
             _ = try await service.fetchSubscription()
@@ -67,7 +67,7 @@ struct AnthropicUsageServiceTests {
     }
 
     @Test func forgettingTheOrganizationsListsThemAgain() async throws {
-        let client = FakeClaudeWebRequester(routes: try routes())
+        let client = FakeWebRequester(routes: try routes())
         let service = AnthropicUsageService(web: client)
 
         _ = try await service.fetchSubscription()
@@ -80,7 +80,7 @@ struct AnthropicUsageServiceTests {
     }
 
     @Test func snapshotCombinesUsagePlanAndOverage() async throws {
-        let service = AnthropicUsageService(web: FakeClaudeWebRequester(routes: try routes()))
+        let service = AnthropicUsageService(web: FakeWebRequester(routes: try routes()))
 
         let snapshot = try await service.fetchSubscription()
 
@@ -93,7 +93,7 @@ struct AnthropicUsageServiceTests {
     }
 
     @Test func organizationIsResolvedOnceAndCached() async throws {
-        let client = FakeClaudeWebRequester(routes: try routes())
+        let client = FakeWebRequester(routes: try routes())
         let service = AnthropicUsageService(web: client)
 
         _ = try await service.fetchSubscription()
@@ -129,7 +129,7 @@ struct AnthropicUsageServiceTests {
     func usageFailureClearsTheCacheAndRetriesOnce(response: RecordingHTTPClient.Response) async throws {
         var routes = try routes(overage: false)
         routes["/usage"] = response
-        let client = FakeClaudeWebRequester(routes: routes)
+        let client = FakeWebRequester(routes: routes)
         let service = AnthropicUsageService(web: client)
 
         await #expect(throws: (any Error).self) {
@@ -144,7 +144,7 @@ struct AnthropicUsageServiceTests {
     func emptyUsageIsADecodingFailureAfterOneRetry(json: String) async throws {
         var routes = try routes(overage: false)
         routes["/usage"] = .ok(json: json)
-        let client = FakeClaudeWebRequester(routes: routes)
+        let client = FakeWebRequester(routes: routes)
         let service = AnthropicUsageService(web: client)
 
         await #expect(throws: FetchError.decoding) {
@@ -158,7 +158,7 @@ struct AnthropicUsageServiceTests {
     @Test func windowsListedOnlyUnderLimitsAreUsage() async throws {
         var routes = try routes(overage: false)
         routes["/usage"] = .ok(json: #"{"five_hour":null,"seven_day":null,"limits":[{"kind":"session","percent":3}]}"#)
-        let client = FakeClaudeWebRequester(routes: routes)
+        let client = FakeWebRequester(routes: routes)
         let service = AnthropicUsageService(web: client)
 
         let snapshot = try await service.fetchSubscription()
@@ -170,7 +170,7 @@ struct AnthropicUsageServiceTests {
     @Test func anUnreadableResetUnderLimitsIsADecodingFailure() async throws {
         var routes = try routes(overage: false)
         routes["/usage"] = .ok(json: #"{"limits":[{"kind":"session","percent":3,"resets_at":"next tuesday"}]}"#)
-        let client = FakeClaudeWebRequester(routes: routes)
+        let client = FakeWebRequester(routes: routes)
         let service = AnthropicUsageService(web: client)
 
         await #expect(throws: FetchError.decoding) {
@@ -181,7 +181,7 @@ struct AnthropicUsageServiceTests {
     @Test func serverErrorOnUsageIsNotRetried() async throws {
         var routes = try routes(overage: false)
         routes["/usage"] = .status(500)
-        let client = FakeClaudeWebRequester(routes: routes)
+        let client = FakeWebRequester(routes: routes)
         let service = AnthropicUsageService(web: client)
 
         await #expect(throws: FetchError.httpStatus(500)) {
@@ -196,7 +196,7 @@ struct AnthropicUsageServiceTests {
         var routes = try routes(overage: false)
         routes["/overage_spend_limit"] = .status(403, headers: ["Content-Type": "application/json"])
         routes["/overage_credit_grant"] = .status(403, headers: ["Content-Type": "application/json"])
-        let service = AnthropicUsageService(web: FakeClaudeWebRequester(routes: routes))
+        let service = AnthropicUsageService(web: FakeWebRequester(routes: routes))
 
         let snapshot = try await service.fetchSubscription()
 
@@ -209,7 +209,7 @@ struct AnthropicUsageServiceTests {
         var routes = try routes()
         routes["/overage_spend_limit"] = .ok(json: "{\"unexpected\": true}")
         routes["/overage_credit_grant"] = .status(404)
-        let client = FakeClaudeWebRequester(routes: routes)
+        let client = FakeWebRequester(routes: routes)
         let service = AnthropicUsageService(web: client)
 
         let snapshot = try await service.fetchSubscription()
@@ -224,7 +224,7 @@ struct AnthropicUsageServiceTests {
     @Test func oneOverageFailureKeepsTheOther() async throws {
         var routes = try routes()
         routes["/overage_spend_limit"] = .status(500)
-        let service = AnthropicUsageService(web: FakeClaudeWebRequester(routes: routes))
+        let service = AnthropicUsageService(web: FakeWebRequester(routes: routes))
 
         let snapshot = try await service.fetchSubscription()
 
@@ -235,7 +235,7 @@ struct AnthropicUsageServiceTests {
     @Test func htmlChallengeIsReportedAsChallenge() async throws {
         var routes = try routes()
         routes["/organizations"] = .status(403, headers: ["Content-Type": "text/html; charset=utf-8"])
-        let service = AnthropicUsageService(web: FakeClaudeWebRequester(routes: routes))
+        let service = AnthropicUsageService(web: FakeWebRequester(routes: routes))
 
         await #expect(throws: FetchError.challenge) {
             try await service.fetchSubscription()
@@ -245,7 +245,7 @@ struct AnthropicUsageServiceTests {
     @Test func unauthorizedUsageIsExpired() async throws {
         var routes = try routes()
         routes["/usage"] = .status(401)
-        let service = AnthropicUsageService(web: FakeClaudeWebRequester(routes: routes))
+        let service = AnthropicUsageService(web: FakeWebRequester(routes: routes))
 
         await #expect(throws: FetchError.unauthorized) {
             try await service.fetchSubscription()
@@ -255,7 +255,7 @@ struct AnthropicUsageServiceTests {
     @Test func unauthorizedOrganizationsIsNotRetried() async throws {
         var routes = try routes()
         routes["/organizations"] = .status(401)
-        let client = FakeClaudeWebRequester(routes: routes)
+        let client = FakeWebRequester(routes: routes)
         let service = AnthropicUsageService(web: client)
 
         await #expect(throws: FetchError.unauthorized) {
@@ -274,7 +274,7 @@ struct AnthropicUsageServiceTests {
         var routes = try routes(overage: false)
         routes["/organizations"] = .ok(json: Self.twoOrganizations)
         routes["/org-b/usage"] = .ok(json: try fixture("anthropic-usage"))
-        let client = FakeClaudeWebRequester(routes: routes)
+        let client = FakeWebRequester(routes: routes)
         let service = AnthropicUsageService(web: client)
 
         let snapshot = try await service.fetchSubscription(organizationID: "org-b")
@@ -289,8 +289,8 @@ struct AnthropicUsageServiceTests {
     private func startRoutes(
         completion: [RecordingHTTPClient.Response] = [.ok(json: "")],
         delete: RecordingHTTPClient.Response = .status(204)
-    ) throws -> FakeClaudeWebRequester {
-        FakeClaudeWebRequester(sequences: [
+    ) throws -> FakeWebRequester {
+        FakeWebRequester(sequences: [
             "/organizations": [.ok(json: try fixture("anthropic-organizations"))],
             "/chat_conversations": [.status(201)],
             "/completion": completion,
@@ -299,13 +299,13 @@ struct AnthropicUsageServiceTests {
         ])
     }
 
-    private func body(_ request: ClaudeWebRequest) throws -> [String: String] {
+    private func body(_ request: WebRequest) throws -> [String: String] {
         let data = try #require(request.body)
 
         return try #require(JSONSerialization.jsonObject(with: data) as? [String: String])
     }
 
-    private func startRequests(_ client: FakeClaudeWebRequester) -> [ClaudeWebRequest] {
+    private func startRequests(_ client: FakeWebRequester) -> [WebRequest] {
         client.requests.filter { $0.method != "GET" }
     }
 
@@ -405,7 +405,7 @@ struct AnthropicUsageServiceTests {
     @Test func severalOrganizationsAndNoChoiceThrowsNeedsOrganization() async throws {
         var routes = try routes()
         routes["/organizations"] = .ok(json: Self.twoOrganizations)
-        let service = AnthropicUsageService(web: FakeClaudeWebRequester(routes: routes))
+        let service = AnthropicUsageService(web: FakeWebRequester(routes: routes))
 
         await #expect(throws: FetchError.needsOrganizationChoice) {
             try await service.startSession(organizationID: nil, model: "test-model")
@@ -415,7 +415,7 @@ struct AnthropicUsageServiceTests {
     @Test func severalOrganizationsAndNoChoiceNeedAChoiceWithoutFetchingUsage() async throws {
         var routes = try routes()
         routes["/organizations"] = .ok(json: Self.twoOrganizations)
-        let client = FakeClaudeWebRequester(routes: routes)
+        let client = FakeWebRequester(routes: routes)
         let service = AnthropicUsageService(web: client)
 
         await #expect(throws: FetchError.needsOrganizationChoice) {
@@ -430,7 +430,7 @@ struct AnthropicUsageServiceTests {
     @Test func aChoiceNoLongerListedNeedsANewOne() async throws {
         var routes = try routes()
         routes["/organizations"] = .ok(json: Self.twoOrganizations)
-        let client = FakeClaudeWebRequester(routes: routes)
+        let client = FakeWebRequester(routes: routes)
         let service = AnthropicUsageService(web: client)
 
         await #expect(throws: FetchError.needsOrganizationChoice) {
@@ -441,7 +441,7 @@ struct AnthropicUsageServiceTests {
     }
 
     @Test func aLoneOrganizationIsUsedWhateverTheStoredChoice() async throws {
-        let client = FakeClaudeWebRequester(routes: try routes())
+        let client = FakeWebRequester(routes: try routes())
         let service = AnthropicUsageService(web: client)
 
         let snapshot = try await service.fetchSubscription(organizationID: "gone")
@@ -454,7 +454,7 @@ struct AnthropicUsageServiceTests {
         var routes = try routes(overage: false)
         routes["/organizations"] = .ok(json: Self.twoOrganizations)
         routes["/org-a/usage"] = .ok(json: try fixture("anthropic-usage"))
-        let client = FakeClaudeWebRequester(routes: routes)
+        let client = FakeWebRequester(routes: routes)
         let service = AnthropicUsageService(web: client)
 
         await #expect(throws: FetchError.needsOrganizationChoice) {
@@ -493,7 +493,7 @@ struct AnthropicUsageServiceTests {
          {"uuid":"good-org","capabilities":["chat"]}]
         """)
         routes["/good-org/usage"] = .ok(json: try fixture("anthropic-usage"))
-        let client = FakeClaudeWebRequester(routes: routes)
+        let client = FakeWebRequester(routes: routes)
         let service = AnthropicUsageService(web: client)
 
         _ = try await service.fetchSubscription()
@@ -508,7 +508,7 @@ struct AnthropicUsageServiceTests {
     func anUnreadableSessionResetIsADecodingError(json: String) async throws {
         var routes = try routes(overage: false)
         routes["/usage"] = .ok(json: json)
-        let service = AnthropicUsageService(web: FakeClaudeWebRequester(routes: routes))
+        let service = AnthropicUsageService(web: FakeWebRequester(routes: routes))
 
         await #expect(throws: FetchError.decoding) {
             try await service.fetchSubscription()
@@ -518,7 +518,7 @@ struct AnthropicUsageServiceTests {
     @Test func emptyOrganizationListIsAFailure() async throws {
         var routes = try routes()
         routes["/organizations"] = .ok(json: "[]")
-        let client = FakeClaudeWebRequester(routes: routes)
+        let client = FakeWebRequester(routes: routes)
         let service = AnthropicUsageService(web: client)
 
         await #expect(throws: FetchError.decoding) {
@@ -530,7 +530,7 @@ struct AnthropicUsageServiceTests {
 
     @Test(arguments: ["/organizations", "/usage", "/overage_spend_limit", "/overage_credit_grant"])
     func cancellationPropagatesFromAnyRequestWithoutRetry(failingSuffix: String) async throws {
-        let client = FakeClaudeWebRequester(routes: try routes())
+        let client = FakeWebRequester(routes: try routes())
         client.failures[failingSuffix] = CancellationError()
         let service = AnthropicUsageService(web: client)
 
@@ -546,8 +546,8 @@ struct AnthropicUsageServiceTests {
 /// Serves a different organization list per `/organizations` call; only the
 /// organization with uuid `3f1c...` has a working `/usage`.
 @MainActor
-private func switchingOrganizations(_ organizations: [String], usage: String) -> FakeClaudeWebRequester {
-    FakeClaudeWebRequester(sequences: [
+private func switchingOrganizations(_ organizations: [String], usage: String) -> FakeWebRequester {
+    FakeWebRequester(sequences: [
         "/organizations": organizations.map { .ok(json: $0) },
         "/3f1c2a9e-7b4d-4e8a-9c61-0d2f5b8a7e14/usage": [.ok(json: usage)],
     ])

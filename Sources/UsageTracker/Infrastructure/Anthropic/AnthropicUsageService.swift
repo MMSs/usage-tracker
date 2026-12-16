@@ -25,12 +25,12 @@ final class AnthropicUsageService: AnthropicUsageFetching {
         let planName: String?
     }
 
-    private let web: ClaudeWebRequesting
+    private let web: WebRequesting
     private var listedOrganizations: [AnthropicOrganizationsResponse.Organization] = []
     /// False when the listing may be out of date, so the next fetch lists again.
     private var listingIsCurrent = false
 
-    init(web: ClaudeWebRequesting) {
+    init(web: WebRequesting) {
         self.web = web
     }
 
@@ -96,7 +96,7 @@ final class AnthropicUsageService: AnthropicUsageFetching {
     /// Retries once without the model on a 400 or 404, which is how the
     /// web endpoint answers a model the plan does not offer.
     private func sendPing(path: String, model: String) async throws {
-        func completion(model: String?) -> ClaudeWebRequest {
+        func completion(model: String?) -> WebRequest {
             var body = ["prompt": "ping", "timezone": TimeZone.current.identifier]
             body["model"] = model
 
@@ -207,8 +207,8 @@ final class AnthropicUsageService: AnthropicUsageFetching {
         }
     }
 
-    private static func get(_ path: String) -> ClaudeWebRequest {
-        ClaudeWebRequest(path: path, method: "GET", body: nil, accept: "application/json")
+    private static func get(_ path: String) -> WebRequest {
+        WebRequest(path: path, method: "GET", body: nil, accept: "application/json")
     }
 
     private static func jsonRequest(
@@ -216,8 +216,8 @@ final class AnthropicUsageService: AnthropicUsageFetching {
         method: String,
         body: [String: String]?,
         accept: String = "application/json"
-    ) -> ClaudeWebRequest {
-        ClaudeWebRequest(
+    ) -> WebRequest {
+        WebRequest(
             path: path,
             method: method,
             body: body.flatMap { try? JSONSerialization.data(withJSONObject: $0, options: [.sortedKeys]) },
@@ -225,7 +225,7 @@ final class AnthropicUsageService: AnthropicUsageFetching {
         )
     }
 
-    private func send(_ request: ClaudeWebRequest) async throws -> Data {
+    private func send(_ request: WebRequest) async throws -> Data {
         let endpoint = LogFormat.endpoint(URL(string: "\(Self.baseURL)/\(request.path)"))
         let start = ContinuousClock.now
         let response = try await web.send(request)

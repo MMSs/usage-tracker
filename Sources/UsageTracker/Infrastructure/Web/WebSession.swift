@@ -1,17 +1,15 @@
 import Foundation
 import WebKit
 
-/// Sends claude.ai web API requests from inside a hidden, signed-in claude.ai
-/// page, so they come from the same client, cookies and origin that signed
-/// in. Swift never reads a cookie's value; it only checks that a claude.ai
-/// `sessionKey` cookie exists.
+/// Sends a site's web API requests from inside a hidden, signed-in page of
+/// that site, so they come from the same client, cookies and origin that
+/// signed in. Swift never reads a cookie's value; it only checks that the
+/// site's sign-in cookie exists.
 @MainActor
-final class ClaudeWebSession: ClaudeWebRequesting {
+final class WebSession: WebRequesting {
     typealias Evaluate = @MainActor (String, [String: Any]) async throws -> Any?
 
-    private static let home = URL(string: "https://claude.ai/")!
-    private static let login = URL(string: "https://claude.ai/login")!
-
+    let site: WebSite
     private let dataStore: WKWebsiteDataStore
     private var evaluateOverride: Evaluate?
     private let isOnlineOverride: (@MainActor () -> Bool)?
@@ -42,19 +40,21 @@ final class ClaudeWebSession: ClaudeWebRequesting {
     /// Called on each later change: a sign-in or a sign-out.
     var onSignInChange: ((Bool) -> Void)?
 
-    convenience init(dataStore: WKWebsiteDataStore = .default()) {
-        self.init(dataStore: dataStore, loadFinished: nil, evaluate: nil, isOnline: nil, loadTimeout: .seconds(30))
+    convenience init(site: WebSite, dataStore: WKWebsiteDataStore = .default()) {
+        self.init(site: site, dataStore: dataStore, loadFinished: nil, evaluate: nil, isOnline: nil, loadTimeout: .seconds(30))
     }
 
     /// `loadFinished` and `evaluate` stand in for the hidden web view in
     /// tests; left nil, the real view supplies both.
     init(
+        site: WebSite,
         dataStore: WKWebsiteDataStore,
         loadFinished: AsyncStream<Void>?,
         evaluate: Evaluate?,
         isOnline: (@MainActor () -> Bool)?,
         loadTimeout: Duration = .seconds(30)
     ) {
+        self.site = site
         self.dataStore = dataStore
         self.loadTimeout = loadTimeout
         evaluateOverride = evaluate
@@ -98,10 +98,10 @@ final class ClaudeWebSession: ClaudeWebRequesting {
 
     // MARK: Requests
 
-    func send(_ request: ClaudeWebRequest) async throws -> ClaudeWebResponse {
+    func send(_ request: WebRequest) async throws -> WebResponse {
         try Task.checkCancellation()
         if evaluateOverride == nil {
-            reloadIfOffClaude(hiddenWebView())
+            reloadIfOffSite(hiddenWebView())
         }
         try await waitForLoad()
 
@@ -114,7 +114,7 @@ final class ClaudeWebSession: ClaudeWebRequesting {
 
         let result: Any?
         do {
-            result = try await evaluate(Self.fetchScript(), arguments)
+            result = try await evaluate(Self.fetchScript(apiPrefix: site.apiPrefix), arguments)
         } catch {
             try Task.checkCancellation()
             throw networkFailure()
@@ -136,13 +136,14 @@ final class ClaudeWebSession: ClaudeWebRequesting {
             throw FetchError.invalidResponse
         }
 
-        return ClaudeWebResponse(status: status, contentType: contentType, data: data, retryAfter: retryAfter)
+        return WebResponse(status: status, contentType: contentType, data: data, retryAfter: retryAfter)
     }
 
-    /// Runs inside the claude.ai page via `callAsyncJavaScript`, with `path`,
+    /// Runs inside the site's page via `callAsyncJavaScript`, with `path`,
     /// `method`, `body` (base64 or null) and `accept` as arguments. A network
     /// failure is returned rather than thrown so Swift can tell it apart.
-    static func fetchScript() -> String {
+    /// `apiPrefix` is one of the fixed `WebSite` values, never user input.
+    static func fetchScript(apiPrefix: String) -> String {
         """
         const headers = { accept: accept };
         const init = { method: method, headers: headers, credentials: "include" };
@@ -152,7 +153,7 @@ final class ClaudeWebSession: ClaudeWebRequesting {
         }
         let response;
         try {
-            response = await fetch("/api/" + path, init);
+            response = await fetch("\(apiPrefix)" + path, init);
         } catch (error) {
             return { networkError: String(error && error.name) };
         }
@@ -245,12 +246,12 @@ final class ClaudeWebSession: ClaudeWebRequesting {
     }
 
     /// A first load that failed (say, at login before the network is up) or
-    /// a crashed web content process leaves no claude.ai page to fetch from.
-    /// WebKit may still report the claude.ai URL after a failed load, so a
+    /// a crashed web content process leaves no page of the site to fetch
+    /// from. WebKit may still report the site's URL after a failed load, so a
     /// failure reloads too.
-    private func reloadIfOffClaude(_ view: WKWebView) {
-        let onClaude = view.url.map { Self.isClaudeDomain($0.host() ?? "") } == true
-        guard isLoaded, loadFailed || !onClaude else {
+    private func reloadIfOffSite(_ view: WKWebView) {
+        let onSite = view.url.map { site.owns($0.host() ?? "") } == true
+        guard isLoaded, loadFailed || !onSite else {
             return
         }
         loadHome(in: view)
@@ -268,7 +269,7 @@ final class ClaudeWebSession: ClaudeWebRequesting {
     private func loadHome(in view: WKWebView) {
         isLoaded = false
         loadFailed = false
-        currentNavigation = view.load(URLRequest(url: Self.home))
+        currentNavigation = view.load(URLRequest(url: site.home))
     }
 
     /// Only the latest navigation counts: one that `loadHome` replaced is
@@ -315,15 +316,15 @@ final class ClaudeWebSession: ClaudeWebRequesting {
     /// hidden view in too. Process pools are shared implicitly since macOS 12.
     func makeSignInView() -> WKWebView {
         let view = WKWebView(frame: .zero, configuration: makeConfiguration())
-        view.load(URLRequest(url: Self.login))
+        view.load(URLRequest(url: site.login))
         return view
     }
 
     func signOut() async {
         let types = WKWebsiteDataStore.allWebsiteDataTypes()
         let records = await dataStore.dataRecords(ofTypes: types)
-        let claude = records.filter { Self.isClaudeDomain($0.displayName) }
-        await dataStore.removeData(ofTypes: types, for: claude)
+        let owned = Set(site.ownedRecordNames(records.map(\.displayName)))
+        await dataStore.removeData(ofTypes: types, for: records.filter { owned.contains($0.displayName) })
         refreshSignIn()
         if let hiddenView {
             loadHome(in: hiddenView)
@@ -331,10 +332,11 @@ final class ClaudeWebSession: ClaudeWebRequesting {
     }
 
     private func refreshSignIn() {
+        let site = site
         dataStore.httpCookieStore.getAllCookies { [weak self] cookies in
             // Only the name and domain are read, never the value.
             let signedIn = cookies.contains {
-                $0.name == "sessionKey" && Self.isClaudeDomain($0.domain)
+                site.isSignInCookie(name: $0.name, domain: $0.domain)
             }
             MainActor.assumeIsolated {
                 self?.updateSignIn(signedIn)
@@ -356,11 +358,6 @@ final class ClaudeWebSession: ClaudeWebRequesting {
         isSignInKnown = true
         isSignedIn = signedIn
         onSignInKnown?(signedIn)
-    }
-
-    private nonisolated static func isClaudeDomain(_ domain: String) -> Bool {
-        let host = domain.hasPrefix(".") ? String(domain.dropFirst()) : domain
-        return host == "claude.ai" || host.hasSuffix(".claude.ai")
     }
 }
 

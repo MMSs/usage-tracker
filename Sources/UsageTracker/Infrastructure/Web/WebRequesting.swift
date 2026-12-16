@@ -1,16 +1,16 @@
 import Foundation
 
-/// A request to claude.ai's web API. It has no header field on purpose: the
+/// A request to a signed-in site's web API. It has no header field on purpose: the
 /// bridge sends it from inside a signed-in web page, which supplies the
 /// cookies, origin and user agent itself.
-struct ClaudeWebRequest: Equatable, Sendable {
+struct WebRequest: Equatable, Sendable {
     let path: String
     let method: String
     let body: Data?
     let accept: String
 }
 
-struct ClaudeWebResponse: Sendable {
+struct WebResponse: Sendable {
     let status: Int
     let contentType: String?
     let data: Data
@@ -19,7 +19,7 @@ struct ClaudeWebResponse: Sendable {
 }
 
 @MainActor
-protocol ClaudeWebRequesting: AnyObject {
-    /// `path` is relative to https://claude.ai/api/. Throws FetchError.offline / .transport / CancellationError.
-    func send(_ request: ClaudeWebRequest) async throws -> ClaudeWebResponse
+protocol WebRequesting: AnyObject {
+    /// `path` is relative to the site's API prefix (https://claude.ai/api/ for Claude). Throws FetchError.offline / .transport / CancellationError.
+    func send(_ request: WebRequest) async throws -> WebResponse
 }

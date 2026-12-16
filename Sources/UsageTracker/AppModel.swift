@@ -17,12 +17,11 @@ final class AppModel: ObservableObject {
     let updates: UpdatesModel
     /// Nil when the app runs without sync (tests, previews).
     let sync: SyncCoordinator?
-    /// This Mac's claude.ai sign-in, the one instance the app has. Nil in
-    /// tests and previews.
-    let claudeSession: ClaudeWebSession?
+    /// This Mac's web sign-ins, one instance per site. Empty in tests and previews.
+    let webSessions: [Provider: WebSession]
     private let claudeUsage: AnthropicUsageFetching?
-    /// The claude.ai sign-in as last read, for Settings; nil before the first read.
-    @Published private(set) var claudeSignedIn: Bool?
+    /// Each web sign-in as last read, for Settings; nil before the first read.
+    @Published private(set) var webSignedIn: [Provider: Bool?] = [:]
     private(set) var scheduler: RefreshScheduler!
     /// Set by the app delegate; opens the Settings window. A no-op until then.
     var presentSettings: (SettingsRequest) -> Void = { _ in }
@@ -71,7 +70,7 @@ final class AppModel: ObservableObject {
         now: @escaping () -> Date = Date.init,
         alertMonitor: AlertMonitor? = nil,
         sync: SyncCoordinator? = nil,
-        claudeSession: ClaudeWebSession? = nil,
+        webSessions: [Provider: WebSession] = [:],
         claudeUsage: AnthropicUsageFetching? = nil
     ) {
         self.providers = providers
@@ -84,7 +83,7 @@ final class AppModel: ObservableObject {
         self.now = now
         self.alertMonitor = alertMonitor
         self.sync = sync
-        self.claudeSession = claudeSession
+        self.webSessions = webSessions
         self.claudeUsage = claudeUsage
         alertsEnabled = alertMonitor?.isEnabled ?? true
         alertKinds = Set(AlertKind.allCases.filter { alertMonitor?.isEnabled($0) ?? $0.defaultEnabled })
@@ -115,26 +114,53 @@ final class AppModel: ObservableObject {
             sleep: sleep
         )
         sync?.delegate = self
-        observeClaudeSignIn()
+        for provider in webSessions.keys {
+            observeWebSignIn(for: provider)
+        }
+    }
+
+    /// The sign-in as last read for a provider's web session; nil before the
+    /// first read or without a session.
+    func webSignInState(for provider: Provider) -> Bool? {
+        webSignedIn[provider] ?? nil
     }
 
     /// The session's two callbacks are owned here; Settings watches
-    /// `claudeSignedIn` instead of replacing them.
-    private func observeClaudeSignIn() {
-        guard let claudeSession, let claudeUsage, let anthropic = providers.first(where: { $0.id == .anthropic }) else {
+    /// `webSignedIn` instead of replacing them.
+    private func observeWebSignIn(for id: Provider) {
+        guard let session = webSessions[id], let provider = providers.first(where: { $0.id == id }) else {
             return
         }
 
-        claudeSignedIn = claudeSession.signInState
-        claudeSession.onSignInKnown = { [weak self] signedIn in
-            UserDefaults.standard.set(signedIn, forKey: Self.claudeSignedInKey)
-            self?.claudeSignedIn = signedIn
-            Task { await Self.claudeSignInKnown(signedIn, usage: claudeUsage, provider: anthropic) }
+        let key = Self.webSignedInKey(for: id)
+        webSignedIn[id] = session.signInState
+        session.onSignInKnown = { [weak self] signedIn in
+            UserDefaults.standard.set(signedIn, forKey: key)
+            self?.webSignedIn[id] = signedIn
+            Task { [weak self] in
+                await Self.webSignInKnown(signedIn, provider: provider) { await self?.onWebSignInChanged(id) }
+            }
         }
-        claudeSession.onSignInChange = { [weak self] signedIn in
-            UserDefaults.standard.set(signedIn, forKey: Self.claudeSignedInKey)
-            self?.claudeSignedIn = signedIn
-            Task { await Self.claudeSignInChanged(usage: claudeUsage, provider: anthropic) }
+        session.onSignInChange = { [weak self] signedIn in
+            UserDefaults.standard.set(signedIn, forKey: key)
+            self?.webSignedIn[id] = signedIn
+            Task { [weak self] in await self?.onWebSignInChanged(id) }
+        }
+    }
+
+    /// A sign-in or sign-out on a provider's web session.
+    private func onWebSignInChanged(_ id: Provider) async {
+        guard let provider = providers.first(where: { $0.id == id }) else {
+            return
+        }
+
+        switch id {
+        case .anthropic:
+            if let claudeUsage {
+                await Self.claudeSignInChanged(usage: claudeUsage, provider: provider)
+            }
+        case .cursor, .openai:
+            await provider.credentialsChanged(half: .subscription)
         }
     }
 
@@ -687,29 +713,49 @@ final class AppModel: ObservableObject {
         }
     }
 
-    // MARK: claude.ai sign-in
+    // MARK: Web sign-in
 
-    /// Whether this Mac was signed in to claude.ai when last known. Stands in
-    /// for the sign-in until the first cookie read, so a launch neither drops
-    /// the last report of a signed-in Mac nor shows a never-signed-in one as set up.
-    static let claudeSignedInKey = "claudeSignedIn"
+    /// Whether this Mac was signed in to a provider's site when last known.
+    /// Stands in for the sign-in until the first cookie read, so a launch
+    /// neither drops the last report of a signed-in Mac nor shows a
+    /// never-signed-in one as set up.
+    static func webSignedInKey(for provider: Provider) -> String {
+        "webSignedIn.\(provider.rawValue)"
+    }
+
+    /// Where the claude.ai hint lived before each site had its own.
+    static let legacyClaudeSignedInKey = "claudeSignedIn"
+
+    /// Moves the claude.ai hint to the Anthropic key, once. A value already
+    /// under the new key wins.
+    static func migrateSignInHint(defaults: UserDefaults) {
+        guard let old = defaults.object(forKey: legacyClaudeSignedInKey) else {
+            return
+        }
+
+        let key = webSignedInKey(for: .anthropic)
+        if defaults.object(forKey: key) == nil {
+            defaults.set(old, forKey: key)
+        }
+        defaults.removeObject(forKey: legacyClaudeSignedInKey)
+    }
 
     /// The first cookie read finished and disagreed with the remembered
-    /// state: signed out, the half drops what launch kept for it; signed in,
-    /// it fetches.
-    static func claudeSignInKnown(_ signedIn: Bool, usage: AnthropicUsageFetching, provider: ProviderViewModel) async {
+    /// state: signed out, the half drops what launch kept for it (through
+    /// `changed`, the provider's sign-in hook); signed in, it fetches.
+    static func webSignInKnown(_ signedIn: Bool, provider: ProviderViewModel, changed: () async -> Void) async {
         guard let half = provider.subscription else {
             return
         }
 
         if !signedIn, half.isConfigured {
-            await claudeSignInChanged(usage: usage, provider: provider)
+            await changed()
         } else if signedIn, !half.isConfigured {
             await provider.refresh(.subscription, manual: true)
         }
     }
 
-    /// A sign-in or sign-out. The organizations, the choice, the cache and
+    /// The Anthropic hook for a sign-in or sign-out. The organizations, the choice, the cache and
     /// the history belonged to the previous account, if any: the half
     /// forgets them, then fetches for the new one or shows it unconfigured.
     static func claudeSignInChanged(usage: AnthropicUsageFetching, provider: ProviderViewModel) async {
@@ -725,7 +771,7 @@ final class AppModel: ObservableObject {
         // Sync before the providers: with credentials shared they read the iCloud Keychain items.
         let localCredentials = KeychainCredentialStore()
         let sharedCredentials = SyncEntitlements.hasKeychainSharing ? KeychainCredentialStore(synchronizable: true) : nil
-        IdentifierMigration.removeLegacyClaudeSessionKey(
+        IdentifierMigration.removeLegacyPastedCredentials(
             local: localCredentials,
             shared: sharedCredentials,
             previous: KeychainCredentialStore(service: AppIdentity.previousBundleID),
@@ -733,14 +779,18 @@ final class AppModel: ObservableObject {
         )
         let syncingCredentials = sharedCredentials.map { SyncingCredentialStore(local: localCredentials, shared: $0) }
 
-        // Each Mac signs in to claude.ai on its own; nothing of it is in Keychain or synced.
-        let claudeSession = ClaudeWebSession()
+        // Before the providers read the hint through the credential store.
+        migrateSignInHint(defaults: .standard)
+
+        // Each Mac signs in on its own; nothing of it is in Keychain or synced.
+        let claudeSession = WebSession(site: .claude)
+        let webSessions: [Provider: WebSession] = [.anthropic: claudeSession]
         let credentialStore: CredentialStoring = WebSessionCredentialStore(
             inner: syncingCredentials ?? localCredentials,
-            isSignedIn: { [weak claudeSession] in
-                claudeSession?.signInState ?? UserDefaults.standard.bool(forKey: claudeSignedInKey)
+            isSignedIn: { provider in
+                webSessions[provider]?.signInState ?? UserDefaults.standard.bool(forKey: webSignedInKey(for: provider))
             },
-            signOut: { [weak claudeSession] in Task { await claudeSession?.signOut() } }
+            signOut: { provider in Task { await webSessions[provider]?.signOut() } }
         )
         let sync = SyncCoordinator(
             transport: SyncEntitlements.hasCloudKit ? CloudKitSyncTransport(containerIdentifier: SyncEntitlements.containerIdentifier) : nil,
@@ -793,7 +843,7 @@ final class AppModel: ObservableObject {
             networkObserver: NetworkReachabilityObserver(),
             alertMonitor: AlertMonitor(notifier: SystemUsageNotifier(), store: UserDefaultsAlertStateStore()),
             sync: sync,
-            claudeSession: claudeSession,
+            webSessions: webSessions,
             claudeUsage: claudeUsage
         )
     }

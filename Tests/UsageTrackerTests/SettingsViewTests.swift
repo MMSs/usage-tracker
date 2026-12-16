@@ -328,7 +328,7 @@ import Testing
     }
 }
 
-@Suite @MainActor struct ClaudeSignInSettingsTests {
+@Suite @MainActor struct WebSignInSettingsTests {
     private var signInField: CredentialField {
         ProviderRegistry.descriptor(for: .anthropic).fields.first { $0.id == "claude-sign-in" }!
     }
@@ -350,25 +350,25 @@ import Testing
     }
 
     @Test func signInRowFollowsTheSignInAndAnExpiredHalf() {
-        #expect(ClaudeSignInRowState.of(signedIn: false, status: .unconfigured) == .signedOut)
-        #expect(ClaudeSignInRowState.of(signedIn: true, status: .ready) == .signedIn)
-        #expect(ClaudeSignInRowState.of(signedIn: true, status: .expired) == .signInAgain)
-        #expect(ClaudeSignInRowState.signInTitle == "Sign in to Claude…")
-        #expect(ClaudeSignInRowState.signInAgainTitle == "Sign in again…")
+        #expect(WebSignInRowState.of(signedIn: false, status: .unconfigured) == .signedOut)
+        #expect(WebSignInRowState.of(signedIn: true, status: .ready) == .signedIn)
+        #expect(WebSignInRowState.of(signedIn: true, status: .expired) == .signInAgain)
+        #expect(WebSignInRowState.signInTitle(for: .claude) == "Sign in to Claude…")
+        #expect(WebSignInRowState.signInAgainTitle == "Sign in again…")
     }
 
     @Test func theExpiredStateOffersSignOutNextToSignInAgain() {
-        #expect(ClaudeSignInRowState.signInAgain.buttons == [.signOut, .signInAgain])
-        #expect(ClaudeSignInRowState.signedOut.buttons == [.signIn])
-        #expect(ClaudeSignInRowState.signedIn.buttons == [.signOut])
-        #expect(ClaudeSignInRowState.Action.signOut.title == "Sign out")
+        #expect(WebSignInRowState.signInAgain.buttons == [.signOut, .signInAgain])
+        #expect(WebSignInRowState.signedOut.buttons == [.signIn])
+        #expect(WebSignInRowState.signedIn.buttons == [.signOut])
+        #expect(WebSignInRowState.Action.signOut.title(for: .claude) == "Sign out")
     }
 
     @Test func signingInFromExpiredSignsOutFirstAndOpensOnceSignedOutIsSeen() async {
         var signOuts = 0
         // The grace period stands in for the cookie read that follows the sign-out.
         let duringGrace = GraceHook()
-        let flow = ClaudeSignInFlow(grace: { duringGrace.run() }) { signOuts += 1 }
+        let flow = WebSignInFlow(grace: { duringGrace.run() }) { signOuts += 1 }
         duringGrace.run = { [flow] in
             #expect(signOuts == 1)
             #expect(flow.isSigningOut)
@@ -391,7 +391,7 @@ import Testing
 
     @Test func signingInWhileSignedOutOpensAtOnce() async {
         var signOuts = 0
-        let flow = ClaudeSignInFlow { signOuts += 1 }
+        let flow = WebSignInFlow { signOuts += 1 }
 
         flow.signIn(from: .signedOut, signedIn: false)
         #expect(flow.showsSheet)
@@ -403,7 +403,7 @@ import Testing
 
     @Test func signOutStaysBusyUntilSignedOutIsSeen() async {
         let duringGrace = GraceHook()
-        let flow = ClaudeSignInFlow(grace: { duringGrace.run() }) {}
+        let flow = WebSignInFlow(grace: { duringGrace.run() }) {}
         duringGrace.run = { [flow] in
             #expect(flow.isSigningOut)
             flow.observe(signedIn: false)
@@ -419,7 +419,7 @@ import Testing
     }
 
     @Test func aSignOutThatLeavesTheCookieGivesTheButtonsBackWithAMessage() async {
-        let flow = ClaudeSignInFlow(grace: {}) {}
+        let flow = WebSignInFlow(grace: {}) {}
 
         flow.signIn(from: .signInAgain, signedIn: true)
         #expect(flow.isSigningOut)
@@ -437,7 +437,7 @@ import Testing
     }
 
     @Test func aLateSignedOutReadClearsTheFailureMessage() async {
-        let flow = ClaudeSignInFlow(grace: {}) {}
+        let flow = WebSignInFlow(grace: {}) {}
 
         flow.signOutTapped()
         await flow.signOutTask?.value
@@ -449,14 +449,14 @@ import Testing
     }
 
     @Test func aBlankPopupIsNotLoaded() {
-        #expect(!ClaudeSignInWebView.Coordinator.loadsInPlace(nil))
-        #expect(!ClaudeSignInWebView.Coordinator.loadsInPlace(URL(string: "about:blank")))
-        #expect(ClaudeSignInWebView.Coordinator.loadsInPlace(URL(string: "https://accounts.google.com/o/oauth2/auth")))
+        #expect(!WebSignInWebView.Coordinator.loadsInPlace(nil))
+        #expect(!WebSignInWebView.Coordinator.loadsInPlace(URL(string: "about:blank")))
+        #expect(WebSignInWebView.Coordinator.loadsInPlace(URL(string: "https://accounts.google.com/o/oauth2/auth")))
     }
 
     @Test func signInCompletesOnceClaudeLeavesTheLoginScreenWithACookie() {
         func done(_ url: String?, _ signedIn: Bool = true) -> Bool {
-            ClaudeSignInSheet.isSignInComplete(url: url.flatMap { URL(string: $0) }, signedIn: signedIn)
+            WebSignInSheet.isSignInComplete(url: url.flatMap { URL(string: $0) }, signedIn: signedIn, site: .claude)
         }
 
         #expect(done("https://claude.ai/new"))
@@ -467,6 +467,25 @@ import Testing
         #expect(!done("https://claude.ai/magic-link#abc"))
         #expect(!done("https://accounts.google.com/o/oauth2/auth"))
         #expect(!done(nil))
+    }
+
+    @Test func signInRowUsesSiteName() {
+        #expect(WebSignInRowState.Action.signIn.title(for: .cursor) == "Sign in to Cursor…")
+        #expect(WebSignInRowState.Action.signIn.title(for: .chatGPT) == "Sign in to ChatGPT…")
+        #expect(WebSignInRowState.Action.signInAgain.title(for: .cursor) == "Sign in again…")
+        #expect(WebSignInFlow.signOutFailedText == "Couldn't sign out. Try again.")
+    }
+
+    @Test func signInCompletesOnTheSitesOwnPagesOnly() {
+        func done(_ url: String, _ site: WebSite) -> Bool {
+            WebSignInSheet.isSignInComplete(url: URL(string: url), signedIn: true, site: site)
+        }
+
+        #expect(done("https://cursor.com/dashboard", .cursor))
+        #expect(!done("https://cursor.com/sign-in", .cursor))
+        #expect(!done("https://claude.ai/new", .cursor))
+        #expect(done("https://chatgpt.com/", .chatGPT))
+        #expect(!done("https://chatgpt.com/auth/login", .chatGPT))
     }
 
     @Test func anthropicSyncCopyKeepsThePlanOnEachMac() {
