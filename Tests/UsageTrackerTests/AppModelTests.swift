@@ -1336,6 +1336,54 @@ import Testing
         selections.selections[.anthropic] = "org-a"
     }
 
+    private func makeModel(session: ClaudeWebSession) -> AppModel {
+        AppModel(
+            providers: [makeProvider()],
+            credentialStore: inner,
+            providerSettingsStore: MemoryProviderSettingsStore(),
+            appearanceStore: MemoryMenuBarAppearanceStore(),
+            budgetStore: MemoryAPIBudgetStore(),
+            loginItem: .stub(),
+            sleepObserver: ControllableSleepObserver(),
+            networkObserver: ControllableNetworkObserver(),
+            claudeSession: session,
+            claudeUsage: usage
+        )
+    }
+
+    private func makeSession() -> ClaudeWebSession {
+        ClaudeWebSession(
+            dataStore: .nonPersistent(), loadFinished: AsyncStream { _ in }, evaluate: { _, _ in nil }, isOnline: { true }
+        )
+    }
+
+    @Test func theModelPublishesTheSessionsSignIn() {
+        defer { UserDefaults.standard.removeObject(forKey: AppModel.claudeSignedInKey) }
+        let session = makeSession()
+        let model = makeModel(session: session)
+        #expect(model.claudeSignedIn == nil)
+
+        signedIn = true
+        session.updateSignIn(true)
+        #expect(model.claudeSignedIn == true)
+        #expect(model.claudeSignInChanges == 0)
+
+        session.updateSignIn(false)
+        #expect(model.claudeSignedIn == false)
+        #expect(model.claudeSignInChanges == 1)
+    }
+
+    /// A sign-in over cookies already there reports no change; the sheet asks for the refresh.
+    @Test func signingInAgainForgetsTheOrganizationsAndFetches() async {
+        signedIn = true
+        let model = makeModel(session: makeSession())
+
+        await model.claudeSignedInAgain()
+
+        #expect(usage.forgetCount == 1)
+        #expect(usage.fetchCount == 1)
+    }
+
     @Test func cachedReportSurvivesLaunchWhileTheSignInIsRememberedButNotYetRead() {
         seedCache()
         signedIn = true
