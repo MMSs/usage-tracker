@@ -86,6 +86,16 @@ struct ClaudeWebSessionTests {
         }
     }
 
+    @Test func stalledLoadIsRestartedAfterTimeout() async {
+        let session = Self.neverLoadingSession(timeout: .milliseconds(50))
+        let request = ClaudeWebRequest(path: "x", method: "GET", body: nil, accept: "*/*")
+
+        _ = try? await session.send(request)
+        #expect(session.loadRestarts == 1)
+        _ = try? await session.send(request)
+        #expect(session.loadRestarts == 2)
+    }
+
     @Test func cancellingAWaitingRequestThrowsCancellation() async {
         let session = Self.neverLoadingSession(timeout: .seconds(60))
         let task = Task {

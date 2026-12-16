@@ -27,6 +27,8 @@ final class ClaudeWebSession: ClaudeWebRequesting {
     private var currentNavigation: WKNavigation?
     private var loadWaiters: [UUID: CheckedContinuation<LoadOutcome, Never>] = [:]
     private let loadTimeout: Duration
+    /// How many stalled loads were restarted; read by tests.
+    private(set) var loadRestarts = 0
     private var loadTask: Task<Void, Never>?
 
     private(set) var isSignedIn = false
@@ -216,6 +218,7 @@ final class ClaudeWebSession: ClaudeWebRequesting {
         case .loaded:
             try Task.checkCancellation()
         case .timedOut:
+            restartLoad()
             throw FetchError.transport
         case .cancelled:
             throw CancellationError()
@@ -243,6 +246,15 @@ final class ClaudeWebSession: ClaudeWebRequesting {
             return
         }
         loadHome(in: view)
+    }
+
+    /// Restarts loading after a stall that sent no callback at all, so
+    /// the next request waits on a fresh navigation, not the stuck one.
+    private func restartLoad() {
+        loadRestarts += 1
+        if let hiddenView {
+            loadHome(in: hiddenView)
+        }
     }
 
     private func loadHome(in view: WKWebView) {
