@@ -518,14 +518,13 @@ final class RecordingSyncDelegate: SyncApplying {
         let failing = SyncSection.footer(choices: .settingsOnly, status: .failed("Can't reach iCloud right now."), reason: nil)
         let cursorOnly = SyncSection.footer(choices: SyncChoices(sharedProviders: [.cursor]), status: .upToDate(.now), reason: nil)
 
-        #expect(nothing.hasPrefix("Nothing leaves this Mac."))
-        #expect(everything.contains("Anthropic and OpenAI share"))
+        #expect(nothing == "Syncs \(SyncSection.settingsScope) across your Macs through iCloud when on.")
+        #expect(everything.hasPrefix("Syncs \(SyncSection.settingsScope), Anthropic API usage and OpenAI API usage across your Macs through iCloud."))
         #expect(!everything.contains("Cursor"))
         #expect(everything.hasSuffix("Up to date."))
-        #expect(failing.contains("No provider shares its usage or credentials"))
-        #expect(failing.hasSuffix("Can't reach iCloud right now."))
+        #expect(failing == "Syncs \(SyncSection.settingsScope) across your Macs through iCloud. Can't reach iCloud right now.")
         // Cursor has nothing to share: its only half is signed in on each Mac.
-        #expect(cursorOnly.hasPrefix("Settings stay on this Mac. No provider shares"))
+        #expect(!cursorOnly.contains("Cursor"))
     }
 
     @Test func aBuildThatCannotSyncSaysWhyWhileOff() {

@@ -794,23 +794,15 @@ struct SyncSection: View {
 
     static let settingsScope = "appearance, menu-bar visibility, refresh rates, alerts and budgets"
 
-    /// What the choices share, then how syncing is going.
+    /// What syncs and through what, then how syncing is going.
     static func footer(choices: SyncChoices, status: SyncStatus, reason: String?) -> String {
-        let settings = if choices.sharesSettings {
-            "Settings share \(settingsScope) with your Macs on the same iCloud account; which providers are on stays per Mac."
-        } else if choices.sharesAnyUsage {
-            "Settings stay on this Mac."
-        } else {
-            "Nothing leaves this Mac. Settings would share \(settingsScope) with your Macs on the same iCloud account; which providers are on stays per Mac."
-        }
-
-        let shared = Provider.allCases.map(ProviderRegistry.descriptor(for:))
+        let names = Provider.allCases.map(ProviderRegistry.descriptor(for:))
             .filter { choices.sharesUsage(of: $0.id) && !$0.shareableHalves.isEmpty }
-        let names = shared.map(\.displayName)
-        let usage = names.isEmpty
-            ? "No provider shares its usage or credentials; each provider's Options tab can turn that on."
-            : "\(list(names)) share\(names.count == 1 ? "s" : "") usage and credentials: one Mac asks per refresh and the others show its answer, history included."
-        let local = shared.contains { !$0.localOnlyHalves.isEmpty } ? ProviderSyncRows.planStaysLocal : nil
+            .map(\.displayName)
+        let items = (choices.sharesSettings ? [settingsScope] : []) + names.map { "\($0) API usage" }
+        let what = items.isEmpty
+            ? "Syncs \(settingsScope) across your Macs through iCloud when on."
+            : "Syncs \(list(items)) across your Macs through iCloud."
 
         let state: String? = switch status {
         case .off: choices.isOff ? reason : nil
@@ -819,7 +811,7 @@ struct SyncSection: View {
         case .upToDate: "Up to date."
         }
 
-        return [settings, usage, local, state].compactMap { $0 }.joined(separator: " ")
+        return [what, state].compactMap { $0 }.joined(separator: " ")
     }
 
     /// "A", "A and B", "A, B and C".
@@ -876,20 +868,15 @@ struct ProviderSyncRows: View {
         }
     }
 
-    /// A web sign-in and its plan usage belong to each Mac; only the API half syncs.
-    static let planStaysLocal = "Plan usage and sign-in stay on each Mac; API usage is shared."
-
     static func footer(shares: Bool, reason: String?, provider: Provider? = nil) -> String {
         if let reason {
             return reason
         }
-        guard shares else {
-            return "This provider's credentials and usage stay on this Mac. Settings are shared separately, from the General tab."
-        }
-
-        let shared = "This provider's credentials are shared through iCloud Keychain, and your Macs take turns asking it and show one another's answer, history included. A Mac with the provider off takes no part."
         let keepsPlanLocal = provider.map { ProviderRegistry.descriptor(for: $0).localOnlyHalves.contains(.subscription) } ?? false
-        return keepsPlanLocal ? shared + " " + planStaysLocal : shared
+        let what = keepsPlanLocal ? "API key and API usage" : "Credentials and usage"
+        return shares
+            ? "\(what) sync across your Macs through iCloud."
+            : "\(what) stay on this Mac."
     }
 }
 
@@ -901,7 +888,7 @@ struct CredentialStorageNote: View {
     /// nothing in Keychain and never syncs.
     var signsInOnTheWeb = false
 
-    static let webSignInText = "Stays on this Mac; each Mac signs in on its own."
+    static let webSignInText = "Signed in on this Mac only."
 
     static func signsInOnTheWeb(_ fields: [CredentialField]) -> Bool {
         !fields.isEmpty && fields.allSatisfy { $0.entry == .webSignIn }
@@ -923,8 +910,8 @@ struct CredentialStorageNote: View {
 
     static func text(shared: Bool) -> String {
         shared
-            ? "Credentials are shared with your Macs through iCloud Keychain and kept in your login Keychain too."
-            : "Credentials are stored only in your login Keychain. Nothing leaves this Mac."
+            ? "Stored in Keychain and synced through iCloud Keychain."
+            : "Stored in Keychain on this Mac."
     }
 
     private struct ObservedNote: View {

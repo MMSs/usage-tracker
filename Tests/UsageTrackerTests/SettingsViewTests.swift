@@ -346,7 +346,7 @@ import Testing
         #expect(CredentialStorageNote.signsInOnTheWeb(anthropic.subscriptionFields))
         #expect(!CredentialStorageNote.signsInOnTheWeb(anthropic.apiFields))
         #expect(CredentialStorageNote.signsInOnTheWeb(ProviderRegistry.descriptor(for: .cursor).fields))
-        #expect(CredentialStorageNote.webSignInText == "Stays on this Mac; each Mac signs in on its own.")
+        #expect(CredentialStorageNote.webSignInText == "Signed in on this Mac only.")
     }
 
     @Test func signInRowFollowsTheSignInAndAnExpiredHalf() {
@@ -511,9 +511,10 @@ import Testing
         let shared = ProviderSyncRows.footer(shares: true, reason: nil, provider: provider)
         let general = SyncSection.footer(choices: SyncChoices(sharedProviders: [provider]), status: .upToDate(.now), reason: nil)
 
-        #expect(ProviderSyncRows.planStaysLocal == "Plan usage and sign-in stay on each Mac; API usage is shared.")
-        #expect(shared.hasSuffix(ProviderSyncRows.planStaysLocal))
-        #expect(general.contains(ProviderSyncRows.planStaysLocal))
+        let name = ProviderRegistry.descriptor(for: provider).displayName
+        #expect(shared == "API key and API usage sync across your Macs through iCloud.")
+        #expect(ProviderSyncRows.footer(shares: false, reason: nil, provider: provider) == "API key and API usage stay on this Mac.")
+        #expect(general.hasPrefix("Syncs \(name) API usage across your Macs through iCloud."))
     }
 
     @Test func cursorHasNoSyncSection() {
