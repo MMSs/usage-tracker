@@ -296,9 +296,11 @@ struct ClaudeSignInWebView: NSViewRepresentable {
     func makeNSView(context: Context) -> WKWebView {
         let view = session.makeSignInView()
         view.uiDelegate = context.coordinator
-        context.coordinator.observation = view.observe(\.url, options: [.initial, .new]) { view, _ in
-            let current = view.url
-            Task { @MainActor in url = current }
+        let binding = $url
+        context.coordinator.observation = view.observe(\.url, options: [.initial, .new]) { _, change in
+            // The change carries the value, so the main-actor view isn't read off it.
+            let current = change.newValue ?? nil
+            Task { @MainActor in binding.wrappedValue = current }
         }
         return view
     }

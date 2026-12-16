@@ -367,9 +367,9 @@ import Testing
     @Test func signingInFromExpiredSignsOutFirstAndOpensOnceSignedOutIsSeen() async {
         var signOuts = 0
         // The grace period stands in for the cookie read that follows the sign-out.
-        var duringGrace: () -> Void = {}
-        let flow = ClaudeSignInFlow(grace: { duringGrace() }) { signOuts += 1 }
-        duringGrace = { [flow] in
+        let duringGrace = GraceHook()
+        let flow = ClaudeSignInFlow(grace: { duringGrace.run() }) { signOuts += 1 }
+        duringGrace.run = { [flow] in
             #expect(signOuts == 1)
             #expect(flow.isSigningOut)
             #expect(!flow.showsSheet)
@@ -402,9 +402,9 @@ import Testing
     }
 
     @Test func signOutStaysBusyUntilSignedOutIsSeen() async {
-        var duringGrace: () -> Void = {}
-        let flow = ClaudeSignInFlow(grace: { duringGrace() }) {}
-        duringGrace = { [flow] in
+        let duringGrace = GraceHook()
+        let flow = ClaudeSignInFlow(grace: { duringGrace.run() }) {}
+        duringGrace.run = { [flow] in
             #expect(flow.isSigningOut)
             flow.observe(signedIn: false)
         }
@@ -478,4 +478,10 @@ import Testing
         #expect(!cursor.contains("claude.ai"))
         #expect(general.contains(ProviderSyncRows.anthropicPlanStaysLocal))
     }
+}
+
+/// What the injected grace period runs, set after the flow it belongs to exists.
+@MainActor
+private final class GraceHook {
+    var run: () -> Void = {}
 }

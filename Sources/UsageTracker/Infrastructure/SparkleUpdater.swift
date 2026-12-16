@@ -52,7 +52,7 @@ final class SparkleUpdater: SoftwareUpdating {
 /// from the moment a check finds one until the user installs or skips it, or
 /// a later check finds none. Closing Sparkle's window ("Later") keeps it on.
 @MainActor
-private final class UpdaterDelegate: NSObject, @preconcurrency SPUUpdaterDelegate {
+private final class UpdaterDelegate: NSObject, SPUUpdaterDelegate {
     let pending = CurrentValueSubject<Bool, Never>(false)
 
     func updater(_ updater: SPUUpdater, didFindValidUpdate item: SUAppcastItem) {

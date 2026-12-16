@@ -772,7 +772,7 @@ struct StartupSection: View {
 /// Each provider's Options tab chooses its usage and credentials separately.
 struct SyncSection: View {
     @ObservedObject var sync: SyncCoordinator
-    static let title = "iCloud Sync"
+    nonisolated static let title = "iCloud Sync"
 
     private var sharesSettings: Binding<Bool> {
         Binding(get: { sync.choices.sharesSettings }, set: { shares in Task { await sync.setSharesSettings(shares) } })
@@ -830,7 +830,7 @@ struct SyncSection: View {
 struct ProviderSyncSection: View {
     let sync: SyncCoordinator?
     let provider: Provider
-    static let title = "iCloud Sync"
+    nonisolated static let title = "iCloud Sync"
 
     var body: some View {
         if let sync {
