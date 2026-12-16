@@ -34,11 +34,15 @@ enum ChatGPTStartError: SessionStartFailure, Equatable {
 /// Remembers that a provider's auto-start is paused until the app updates.
 @MainActor
 protocol AutoStartPauseStoring: AnyObject {
-    func pause(_ provider: Provider)
+    /// Counts a start that found the page changed; the second in a row pauses.
+    func recordPageChanged(_ provider: Provider)
+    /// Any other outcome, success included, ends the run of page changes.
+    func recordOtherOutcome(_ provider: Provider)
     func isPaused(_ provider: Provider) -> Bool
 }
 
-/// Keeps the paused version under `autoStartPausedForVersion.<provider>`. A
+/// Keeps the run of page changes under `autoStartPageChangedCount.<provider>`
+/// and the paused version under `autoStartPausedForVersion.<provider>`. A
 /// build made from source has no version, so it never pauses: nothing would
 /// end the pause.
 @MainActor
@@ -51,15 +55,29 @@ final class UserDefaultsAutoStartPauseStore: AutoStartPauseStoring {
         self.version = version
     }
 
+    /// Page changes in a row before auto-start pauses; one could be a page
+    /// that was still loading.
+    static let pauseAfter = 2
+
     static func key(for provider: Provider) -> String {
         "autoStartPausedForVersion.\(provider.rawValue)"
     }
 
-    func pause(_ provider: Provider) {
-        guard let version else {
+    static func countKey(for provider: Provider) -> String {
+        "autoStartPageChangedCount.\(provider.rawValue)"
+    }
+
+    func recordPageChanged(_ provider: Provider) {
+        let count = defaults.integer(forKey: Self.countKey(for: provider)) + 1
+        defaults.set(count, forKey: Self.countKey(for: provider))
+        guard count >= Self.pauseAfter, let version else {
             return
         }
         defaults.set(version, forKey: Self.key(for: provider))
+    }
+
+    func recordOtherOutcome(_ provider: Provider) {
+        defaults.removeObject(forKey: Self.countKey(for: provider))
     }
 
     func isPaused(_ provider: Provider) -> Bool {
@@ -84,6 +102,20 @@ final class ChatGPTSessionStarter {
     }
 
     func start() async throws {
+        do {
+            try await run()
+        } catch ChatGPTStartError.pageChanged(let element) {
+            // Twice in a row, the page changed under this version; only an update can fix it.
+            pauses?.recordPageChanged(.openai)
+            throw ChatGPTStartError.pageChanged(element: element)
+        } catch {
+            pauses?.recordOtherOutcome(.openai)
+            throw error
+        }
+        pauses?.recordOtherOutcome(.openai)
+    }
+
+    private func run() async throws {
         let result = try await page.run(script: ChatGPTComposer.script, at: ChatGPTComposer.startURL, timeout: ChatGPTComposer.runTimeout)
         if result["ok"] as? Bool == true {
             return
@@ -94,8 +126,6 @@ final class ChatGPTSessionStarter {
             let reported = result["element"] as? String ?? ""
             let element = ChatGPTComposer.elementNames.contains(reported) ? reported : "unknown element"
             Log.refresh.error("chatgpt.com start: \(element, privacy: .public) not found")
-            // The page changed under this version; only an update can fix it.
-            pauses?.pause(.openai)
             throw ChatGPTStartError.pageChanged(element: element)
         case "humanCheck":
             Log.refresh.notice("chatgpt.com start: human check shown")
@@ -104,6 +134,10 @@ final class ChatGPTSessionStarter {
             throw ChatGPTStartError.noReply
         case "signedOut":
             throw ChatGPTStartError.signedOut
+        case "inputFailed":
+            // The composer took no text: not proof the page changed, so the generic failure.
+            Log.refresh.error("chatgpt.com start: composer took no text")
+            throw FetchError.invalidResponse
         default:
             throw FetchError.invalidResponse
         }

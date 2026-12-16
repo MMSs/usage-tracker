@@ -148,7 +148,8 @@ import Testing
         let starter = StubSessionFetcher(fetchResult: .success(sessionReport(open: false, at: clock.date)))
         let defaults = UserDefaults(suiteName: "AppModelTests.pause.\(UUID().uuidString)")!
         let pauses = UserDefaultsAutoStartPauseStore(defaults: defaults, version: "1.3.0")
-        pauses.pause(.anthropic)
+        pauses.recordPageChanged(.anthropic)
+        pauses.recordPageChanged(.anthropic)
         let model = makeAutoStartModel(starter: starter, clock: clock, autoStartPauses: pauses)
 
         await model.refreshAll(manual: false)

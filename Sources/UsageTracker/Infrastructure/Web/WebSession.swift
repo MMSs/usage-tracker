@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import WebKit
 
@@ -240,18 +241,24 @@ final class WebSession: WebRequesting {
     /// Loads `url` in a second hidden view on the same data store and runs
     /// `script` there, so a long-running page script neither navigates away
     /// the page usage requests run in nor dies when that page reloads. The
-    /// view is dropped afterwards. A load failure, a script that could not
-    /// run, a `{networkError}` result or `timeout` fails as `.offline` or
-    /// `.transport`.
+    /// view is dropped afterwards. A load failure, a `{networkError}` result
+    /// or `timeout` fails as `.offline` or `.transport`; a script that threw
+    /// once the page loaded is `.invalidResponse`. The timeout is raced in
+    /// Swift, so a script that never settles cannot hold the caller.
     func runPageScript(_ script: String, url: URL, timeout: Duration) async throws -> [String: Any] {
         try Task.checkCancellation()
+        var stop: (@MainActor () -> Void)?
         let result: Any?
         do {
-            if let evaluateOverride {
-                result = try await evaluateOverride(script, [:])
-            } else {
-                result = try await runInFreshView(script, url: url, timeout: timeout)
+            result = try await Self.race(timeout: timeout, onTimeout: { stop?() }) { [self] in
+                if let evaluateOverride {
+                    return try await evaluateOverride(script, [:])
+                }
+                return try await runInFreshView(script, url: url, stop: { stop = $0 })
             }
+        } catch FetchError.invalidResponse {
+            try Task.checkCancellation()
+            throw FetchError.invalidResponse
         } catch {
             try Task.checkCancellation()
             throw networkFailure()
@@ -267,32 +274,105 @@ final class WebSession: WebRequesting {
         return object
     }
 
-    private func runInFreshView(_ script: String, url: URL, timeout: Duration) async throws -> Any? {
-        let view = WKWebView(frame: .zero, configuration: makeConfiguration())
+    /// Runs `operation`, or fails with `.transport` once `timeout` passes,
+    /// whichever comes first; the loser is cancelled and `onTimeout` runs.
+    static func race(
+        timeout: Duration,
+        onTimeout: @escaping @MainActor () -> Void,
+        operation: @escaping @MainActor () async throws -> Any?
+    ) async throws -> Any? {
+        // The value stays on the main actor; only completion crosses the continuation.
+        final class Box {
+            var continuation: CheckedContinuation<Void, Error>?
+            var value: Any?
+            var work: Task<Void, Never>?
+            var timer: Task<Void, Never>?
+        }
+        let box = Box()
+        let finish: @MainActor (Result<Any?, Error>) -> Void = { result in
+            guard let continuation = box.continuation else { return }
+            box.continuation = nil
+            box.work?.cancel()
+            box.timer?.cancel()
+            switch result {
+            case let .success(value):
+                box.value = value
+                continuation.resume()
+            case let .failure(error):
+                continuation.resume(throwing: error)
+            }
+        }
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                box.continuation = continuation
+                box.work = Task { @MainActor in
+                    do {
+                        finish(.success(try await operation()))
+                    } catch {
+                        finish(.failure(error))
+                    }
+                }
+                box.timer = Task { @MainActor in
+                    try? await Task.sleep(for: timeout)
+                    guard !Task.isCancelled, box.continuation != nil else { return }
+                    onTimeout()
+                    finish(.failure(FetchError.transport))
+                }
+            }
+        } onCancel: {
+            Task { @MainActor in
+                onTimeout()
+                finish(.failure(CancellationError()))
+            }
+        }
+        return box.value
+    }
+
+    /// The view gets a real size in a transparent, off-screen window, and
+    /// keeps running while unseen, so the site lays out and its scripts run
+    /// as in a browser window.
+    private func runInFreshView(
+        _ script: String, url: URL, stop: (@escaping @MainActor () -> Void) -> Void
+    ) async throws -> Any? {
+        let configuration = makeConfiguration()
+        configuration.preferences.inactiveSchedulingPolicy = .none
+        let frame = NSRect(x: 0, y: 0, width: 1024, height: 768)
+        let view = WKWebView(frame: frame, configuration: configuration)
+        let window = NSWindow(
+            contentRect: frame.offsetBy(dx: -20_000, dy: -20_000),
+            styleMask: .borderless,
+            backing: .buffered,
+            defer: false
+        )
+        window.isReleasedWhenClosed = false
+        window.alphaValue = 0
+        window.ignoresMouseEvents = true
+        window.contentView = view
+        window.orderBack(nil)
         let loader = PageLoader()
         view.navigationDelegate = loader
         // Blanking the page ends the load or the running script, whichever is pending.
-        let stop = { @MainActor [weak view] in
+        stop { [weak view] in
             _ = view?.load(URLRequest(url: URL(string: "about:blank")!))
         }
-        let timer = Task { @MainActor in
-            try? await Task.sleep(for: timeout)
-            if !Task.isCancelled { stop() }
-        }
         defer {
-            timer.cancel()
             view.stopLoading()
             view.navigationDelegate = nil
+            window.contentView = nil
+            window.orderOut(nil)
+            window.close()
         }
 
-        return try await withTaskCancellationHandler {
-            guard await loader.load(url, in: view) else {
-                throw FetchError.transport
-            }
-            try Task.checkCancellation()
+        guard await loader.load(url, in: view) else {
+            throw FetchError.transport
+        }
+        try Task.checkCancellation()
+        do {
             return try await view.callAsyncJavaScript(script, arguments: [:], in: nil, contentWorld: .defaultClient)
-        } onCancel: {
-            Task { @MainActor in stop() }
+        } catch {
+            try Task.checkCancellation()
+            // The page loaded, so the script itself failed.
+            throw FetchError.invalidResponse
         }
     }
 

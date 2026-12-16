@@ -23,7 +23,7 @@ enum ChatGPTComposer {
     static let elementNames: Set<String> = ["composer", "send"]
 
     /// Runs in the loaded `startURL` page. Returns `{ok: true}`, or
-    /// `{error: "signedOut" | "humanCheck" | "noReply"}`, or
+    /// `{error: "signedOut" | "humanCheck" | "noReply" | "inputFailed"}`, or
     /// `{error: "pageChanged", element}`, or `{networkError}`. A session read
     /// that fails or is not JSON is not a sign-out: the page decides.
     /// Waits poll with `setTimeout`, since the hidden view never draws.
@@ -74,6 +74,7 @@ enum ChatGPTComposer {
         if (!composer) { return missing("composer"); }
         composer.focus();
         document.execCommand("insertText", false, '\(message)');
+        if (!(composer.textContent || "").includes('\(message)')) { return { error: "inputFailed" }; }
 
         const enabled = () => {
             const button = find(sendSelectors);

@@ -117,6 +117,11 @@ struct ChatGPTSessionStarterTests {
         let (pauses, defaults) = pauseStore(version: "1.3.0")
         let starter = ChatGPTSessionStarter(page: FakePage(["error": "pageChanged", "element": "send"]), pauses: pauses)
 
+        // The first shows the message but does not pause.
+        await #expect(throws: ChatGPTStartError.pageChanged(element: "send")) { try await starter.start() }
+        #expect(!pauses.isPaused(.openai))
+        #expect(defaults.integer(forKey: "autoStartPageChangedCount.openai") == 1)
+
         await #expect(throws: ChatGPTStartError.pageChanged(element: "send")) { try await starter.start() }
 
         #expect(defaults.string(forKey: "autoStartPausedForVersion.openai") == "1.3.0")
@@ -124,6 +129,32 @@ struct ChatGPTSessionStarterTests {
         #expect(!pauses.isPaused(.anthropic))
         let updated = UserDefaultsAutoStartPauseStore(defaults: defaults, version: "1.3.1")
         #expect(!updated.isPaused(.openai))
+    }
+
+    @Test(arguments: [true, false])
+    func anotherOutcomeBetweenPageChangesResetsTheCount(succeeds: Bool) async {
+        let (pauses, defaults) = pauseStore(version: "1.3.0")
+        let changed = FakePage(["error": "pageChanged", "element": "composer"])
+        let other = FakePage(succeeds ? ["ok": true] : ["error": "noReply"])
+
+        _ = try? await ChatGPTSessionStarter(page: changed, pauses: pauses).start()
+        _ = try? await ChatGPTSessionStarter(page: other, pauses: pauses).start()
+        #expect(defaults.object(forKey: "autoStartPageChangedCount.openai") == nil)
+        _ = try? await ChatGPTSessionStarter(page: changed, pauses: pauses).start()
+
+        #expect(!pauses.isPaused(.openai))
+    }
+
+    @Test func aComposerThatTookNoTextIsAGenericFailure() async {
+        let (pauses, _) = pauseStore(version: "1.3.0")
+        for _ in 0..<2 {
+            await #expect(throws: FetchError.invalidResponse) {
+                try await ChatGPTSessionStarter(page: FakePage(["error": "inputFailed"]), pauses: pauses).start()
+            }
+        }
+        #expect(!pauses.isPaused(.openai))
+        #expect(ChatGPTComposer.script.contains("inputFailed"))
+        #expect(ChatGPTComposer.script.contains("textContent"))
     }
 
     @Test func otherFailuresDoNotPauseAutoStart() async {
@@ -137,7 +168,8 @@ struct ChatGPTSessionStarterTests {
 
     @Test func aBuildWithoutAVersionNeverPauses() {
         let (pauses, defaults) = pauseStore(version: nil)
-        pauses.pause(.openai)
+        pauses.recordPageChanged(.openai)
+        pauses.recordPageChanged(.openai)
 
         #expect(defaults.string(forKey: "autoStartPausedForVersion.openai") == nil)
         #expect(!pauses.isPaused(.openai))
@@ -175,6 +207,50 @@ struct ChatGPTSessionStarterTests {
         }
         let response = try await session.send(WebRequest(path: "/x", method: "GET", body: nil, accept: "application/json"))
         #expect(response.status == 200)
+    }
+
+    private func session(evaluate: @escaping WebSession.Evaluate) -> WebSession {
+        WebSession(
+            site: .chatGPT,
+            dataStore: .nonPersistent(),
+            loadFinished: AsyncStream { $0.yield() },
+            evaluate: evaluate,
+            isOnline: { true }
+        )
+    }
+
+    @Test func aPageScriptThatNeverSettlesTimesOut() async {
+        let session = session { _, _ in
+            try await Task.sleep(for: .seconds(30))
+            return ["ok": true]
+        }
+        let clock = ContinuousClock()
+        let started = clock.now
+
+        await #expect(throws: FetchError.transport) {
+            _ = try await session.run(script: "", at: ChatGPTComposer.startURL, timeout: .milliseconds(50))
+        }
+        #expect(clock.now - started < .seconds(5))
+    }
+
+    @Test func aPageScriptThatIgnoresCancellationStillTimesOut() async {
+        let session = session { _, _ in
+            // Never settles, and never checks for cancellation.
+            await withCheckedContinuation { (_: CheckedContinuation<Void, Never>) in }
+            return nil
+        }
+
+        await #expect(throws: FetchError.transport) {
+            _ = try await session.run(script: "", at: ChatGPTComposer.startURL, timeout: .milliseconds(50))
+        }
+    }
+
+    @Test func aScriptExceptionIsAnInvalidResponse() async {
+        let session = session { _, _ in throw FetchError.invalidResponse }
+
+        await #expect(throws: FetchError.invalidResponse) {
+            _ = try await session.run(script: "", at: ChatGPTComposer.startURL, timeout: .seconds(1))
+        }
     }
 
     @Test func aPageScriptNetworkErrorIsOffline() async {
