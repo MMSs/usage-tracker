@@ -4,7 +4,7 @@ import Testing
 @testable import UsageTracker
 
 @Suite struct IdentifierMigrationTests {
-    private let cursorToken = CredentialKey(provider: .cursor, fieldID: "session-token")
+    private let openAIAdmin = CredentialKey(provider: .openai, fieldID: "admin-key")
     private let anthropicAdmin = CredentialKey(provider: .anthropic, fieldID: "admin-key")
 
     /// Runs `body` with an old and a new defaults domain, both isolated.
@@ -39,7 +39,7 @@ import Testing
 
     @Test func knownKeysAreEveryRegistryFieldExceptTheBudget() {
         let keys = IdentifierMigration.credentialKeys
-        #expect(keys.contains(cursorToken))
+        #expect(keys.contains(openAIAdmin))
         #expect(keys.contains(anthropicAdmin))
         #expect(!keys.contains { $0.fieldID == "api-budget" })
     }
@@ -47,34 +47,34 @@ import Testing
     @Test func movesCredentialsToTheNewStoreAndRemovesTheOldOnes() {
         let old = MemoryCredentialStore()
         let new = MemoryCredentialStore()
-        old.values = [cursorToken: "c", anthropicAdmin: "a"]
+        old.values = [openAIAdmin: "c", anthropicAdmin: "a"]
 
         withDomains { oldDefaults, oldDomain, newDefaults in
             migration(old: old, new: new, oldDefaults: oldDefaults, oldDomain: oldDomain, newDefaults: newDefaults).run()
         }
 
-        #expect(new.values == [cursorToken: "c", anthropicAdmin: "a"])
+        #expect(new.values == [openAIAdmin: "c", anthropicAdmin: "a"])
         #expect(old.values.isEmpty)
     }
 
     @Test func keepsAnExistingNewCredentialAndLeavesTheOldOne() {
         let old = MemoryCredentialStore()
         let new = MemoryCredentialStore()
-        old.values = [cursorToken: "old", anthropicAdmin: "a"]
-        new.values = [cursorToken: "new"]
+        old.values = [openAIAdmin: "old", anthropicAdmin: "a"]
+        new.values = [openAIAdmin: "new"]
 
         withDomains { oldDefaults, oldDomain, newDefaults in
             migration(old: old, new: new, oldDefaults: oldDefaults, oldDomain: oldDomain, newDefaults: newDefaults).run()
         }
 
-        #expect(new.values == [cursorToken: "new", anthropicAdmin: "a"])
-        #expect(old.values == [cursorToken: "old"])
+        #expect(new.values == [openAIAdmin: "new", anthropicAdmin: "a"])
+        #expect(old.values == [openAIAdmin: "old"])
     }
 
     @Test func aFailedWriteLeavesTheOldItemAndTheRestStillMove() {
         let old = MemoryCredentialStore()
         let new = FailingCredentialStore()
-        old.values = [cursorToken: "c"]
+        old.values = [openAIAdmin: "c"]
         new.failsWrites = true
 
         withDomains { oldDefaults, oldDomain, newDefaults in
@@ -87,21 +87,21 @@ import Testing
             #expect(newDefaults.bool(forKey: IdentifierMigration.completedKey))
         }
 
-        #expect(new.base.values == [cursorToken: "c"])
+        #expect(new.base.values == [openAIAdmin: "c"])
         #expect(old.values.isEmpty)
     }
 
     @Test func aFailedRemovalKeepsTheOldItemAndTheNewCopy() {
         let old = FailingCredentialStore()
         let new = MemoryCredentialStore()
-        old.base.values = [cursorToken: "c"]
+        old.base.values = [openAIAdmin: "c"]
         old.failsRemovals = true
 
         withDomains { oldDefaults, oldDomain, newDefaults in
             let migration = migration(old: old, new: new, oldDefaults: oldDefaults, oldDomain: oldDomain, newDefaults: newDefaults)
             migration.run()
-            #expect(new.values == [cursorToken: "c"])
-            #expect(old.base.values == [cursorToken: "c"])
+            #expect(new.values == [openAIAdmin: "c"])
+            #expect(old.base.values == [openAIAdmin: "c"])
             #expect(!newDefaults.bool(forKey: IdentifierMigration.completedKey))
 
             // The copy is already in place, so the next launch has nothing left to do.
@@ -113,9 +113,9 @@ import Testing
     @Test func anExistingNewItemIsNeverReadFromTheOldStore() {
         let old = FailingCredentialStore()
         let new = MemoryCredentialStore()
-        old.base.values = [cursorToken: "old"]
+        old.base.values = [openAIAdmin: "old"]
         old.secretReadError = KeychainCredentialStoreError.unexpectedStatus(errSecAuthFailed)
-        new.values = [cursorToken: "new"]
+        new.values = [openAIAdmin: "new"]
 
         withDomains { oldDefaults, oldDomain, newDefaults in
             migration(old: old, new: new, oldDefaults: oldDefaults, oldDomain: oldDomain, newDefaults: newDefaults).run()
@@ -123,7 +123,7 @@ import Testing
         }
 
         #expect(old.secretReads == 0)
-        #expect(new.values == [cursorToken: "new"])
+        #expect(new.values == [openAIAdmin: "new"])
     }
 
     @Test func aMissingOldItemIsNeverReadEither() {
@@ -145,7 +145,7 @@ import Testing
     func aDeniedOrUnreadableOldItemIsNotRetried(error: KeychainCredentialStoreError) {
         let old = FailingCredentialStore()
         let new = MemoryCredentialStore()
-        old.base.values = [cursorToken: "c"]
+        old.base.values = [openAIAdmin: "c"]
         old.secretReadError = error
 
         withDomains { oldDefaults, oldDomain, newDefaults in
@@ -154,14 +154,14 @@ import Testing
         }
 
         #expect(new.values.isEmpty)
-        #expect(old.base.values == [cursorToken: "c"])
+        #expect(old.base.values == [openAIAdmin: "c"])
         #expect(old.secretReads == 1)
     }
 
     @Test func aTemporaryKeychainFailureRetriesForAFewLaunchesThenGivesUp() {
         let old = FailingCredentialStore()
         let new = MemoryCredentialStore()
-        old.base.values = [cursorToken: "c"]
+        old.base.values = [openAIAdmin: "c"]
         old.secretReadError = KeychainCredentialStoreError.unexpectedStatus(errSecInteractionNotAllowed)
 
         withDomains { oldDefaults, oldDomain, newDefaults in
@@ -180,13 +180,13 @@ import Testing
         }
 
         #expect(new.values.isEmpty)
-        #expect(old.base.values == [cursorToken: "c"])
+        #expect(old.base.values == [openAIAdmin: "c"])
     }
 
     @Test func anUnreadableOldStoreChangesNothing() {
         let old = FailingCredentialStore()
         let new = MemoryCredentialStore()
-        old.base.values = [cursorToken: "c"]
+        old.base.values = [openAIAdmin: "c"]
         old.failsReads = true
 
         withDomains { oldDefaults, oldDomain, newDefaults in
@@ -195,7 +195,7 @@ import Testing
         }
 
         #expect(new.values.isEmpty)
-        #expect(old.base.values == [cursorToken: "c"])
+        #expect(old.base.values == [openAIAdmin: "c"])
     }
 
     @Test func copiesSettingsButNotSystemKeysThenRemovesTheOldDomain() {
@@ -239,7 +239,7 @@ import Testing
     @Test func runsOnlyOnce() throws {
         let old = MemoryCredentialStore()
         let new = MemoryCredentialStore()
-        old.values = [cursorToken: "c"]
+        old.values = [openAIAdmin: "c"]
 
         try withDomains { oldDefaults, oldDomain, newDefaults in
             let migration = migration(old: old, new: new, oldDefaults: oldDefaults, oldDomain: oldDomain, newDefaults: newDefaults)
@@ -250,7 +250,7 @@ import Testing
             try old.set("late", for: anthropicAdmin)
             oldDefaults.set(1, forKey: "late")
             migration.run()
-            #expect(new.values == [cursorToken: "c"])
+            #expect(new.values == [openAIAdmin: "c"])
             #expect(old.values == [anthropicAdmin: "late"])
             #expect(newDefaults.object(forKey: "late") == nil)
         }

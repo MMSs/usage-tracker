@@ -35,7 +35,7 @@ struct SimulatedMac {
     let history: MemoryUsageHistoryStore
     let local: MemoryCredentialStore
 
-    static let cursorToken = CredentialKey(provider: .cursor, fieldID: "session-token")
+    static let openAIAuth = CredentialKey(provider: .openai, fieldID: "auth-json")
     static let anthropicKey = CredentialKey(provider: .anthropic, fieldID: "admin-key")
 
     init(
@@ -54,14 +54,14 @@ struct SimulatedMac {
             transport: transport,
             credentials: credentials,
             preferences: MemorySyncPreferencesStore(choices: choices, deviceID: deviceID),
-            credentialKeys: [Self.cursorToken, Self.anthropicKey],
+            credentialKeys: [Self.openAIAuth, Self.anthropicKey],
             now: now
         )
         fetcher = StubReportFetcher(result: .success(report))
         history = MemoryUsageHistoryStore()
 
-        let cursor = ProviderViewModel(
-            descriptor: ProviderRegistry.descriptor(for: .cursor),
+        let shared = ProviderViewModel(
+            descriptor: ProviderRegistry.descriptor(for: .openai),
             subscriptionFetcher: fetcher,
             apiFetcher: nil,
             credentialStore: credentials,
@@ -69,14 +69,14 @@ struct SimulatedMac {
             history: history,
             now: now
         )
-        let others = ProviderRegistry.all.dropFirst().map { descriptor in
+        let others = ProviderRegistry.all.filter { $0.id != .openai }.map { descriptor in
             ProviderViewModel(descriptor: descriptor, subscriptionFetcher: nil, apiFetcher: nil, credentialStore: credentials, cache: MemoryReportCache())
         }
 
         model = AppModel(
-            providers: [cursor] + others,
+            providers: [shared] + others,
             credentialStore: credentials,
-            providerSettingsStore: MemoryProviderSettingsStore([.cursor: ProviderSettings()]),
+            providerSettingsStore: MemoryProviderSettingsStore([.openai: ProviderSettings()]),
             appearanceStore: MemoryMenuBarAppearanceStore(),
             budgetStore: MemoryAPIBudgetStore(),
             loginItem: .stub(),
@@ -88,10 +88,11 @@ struct SimulatedMac {
         )
     }
 
-    var cursor: HalfViewModel { model.provider(.cursor).subscription! }
+    /// The half the simulated Macs share: a pasted-credential half, which syncs.
+    var sharedHalf: HalfViewModel { model.provider(.openai).subscription! }
 
     func scheduledRefresh() async {
-        await model.refresh(RefreshTarget(provider: .cursor, half: .subscription), manual: false)
+        await model.refresh(RefreshTarget(provider: .openai, half: .subscription), manual: false)
     }
 }
 
@@ -116,10 +117,10 @@ final class RecordingSyncDelegate: SyncApplying {
     let server = InMemorySyncServer()
     let keychain = MemoryCredentialStore()
     let clock = TestClock()
-    let cursor = RefreshTarget(provider: .cursor, half: .subscription)
+    let target = RefreshTarget(provider: .openai, half: .subscription)
 
     init() {
-        keychain.values[SimulatedMac.cursorToken] = "tok"
+        keychain.values[SimulatedMac.openAIAuth] = "tok"
     }
 
     private func mac(_ id: String, choices: SyncChoices = .everything, report: ProviderReport = makeReport(1)) async -> SimulatedMac {
@@ -140,8 +141,8 @@ final class RecordingSyncDelegate: SyncApplying {
 
         #expect(first.fetcher.callCount == 1)
         #expect(second.fetcher.callCount == 0)
-        #expect(second.cursor.report == makeReport(42))
-        #expect(second.cursor.status == .ready)
+        #expect(second.sharedHalf.report == makeReport(42))
+        #expect(second.sharedHalf.status == .ready)
     }
 
     @Test func anAnswerOlderThanTheIntervalIsFetchedAgain() async {
@@ -158,7 +159,7 @@ final class RecordingSyncDelegate: SyncApplying {
     @Test func aMacFetchingNowHoldsTheTurn() async throws {
         let second = await mac("B")
         let lease = FetchLease(device: "A", expiresAt: clock.date.addingTimeInterval(30))
-        _ = server.put(SyncRecordName.lease(cursor), payload: try SyncCoding.encode(lease))
+        _ = server.put(SyncRecordName.lease(target), payload: try SyncCoding.encode(lease))
 
         await second.scheduledRefresh()
 
@@ -168,7 +169,7 @@ final class RecordingSyncDelegate: SyncApplying {
     @Test func anExpiredTurnIsTakenOver() async throws {
         let second = await mac("B")
         let lease = FetchLease(device: "A", expiresAt: clock.date.addingTimeInterval(-1))
-        _ = server.put(SyncRecordName.lease(cursor), payload: try SyncCoding.encode(lease))
+        _ = server.put(SyncRecordName.lease(target), payload: try SyncCoding.encode(lease))
 
         await second.scheduledRefresh()
 
@@ -180,7 +181,7 @@ final class RecordingSyncDelegate: SyncApplying {
 
         await first.scheduledRefresh()
 
-        let lease = try SyncCoding.decode(FetchLease.self, from: try #require(server.payload(SyncRecordName.lease(cursor))))
+        let lease = try SyncCoding.decode(FetchLease.self, from: try #require(server.payload(SyncRecordName.lease(target))))
         #expect(lease.expiresAt <= clock.date)
     }
 
@@ -199,25 +200,25 @@ final class RecordingSyncDelegate: SyncApplying {
 
         await first.scheduledRefresh()
         clock.advance(10)
-        await second.model.refresh(.cursor, manual: true)
+        await second.model.refresh(.openai, manual: true)
         await first.sync.pull()
 
         #expect(second.fetcher.callCount == 1)
-        #expect(first.cursor.report == makeReport(77))
+        #expect(first.sharedHalf.report == makeReport(77))
     }
 
     @Test func anUnsharedProviderIsFetchedOnEveryMac() async {
         let first = await mac("A", choices: .settingsOnly)
         let second = await mac("B", choices: .settingsOnly)
-        first.local.values[SimulatedMac.cursorToken] = "a"
-        second.local.values[SimulatedMac.cursorToken] = "b"
+        first.local.values[SimulatedMac.openAIAuth] = "a"
+        second.local.values[SimulatedMac.openAIAuth] = "b"
 
         await first.scheduledRefresh()
         await second.scheduledRefresh()
 
         #expect(first.fetcher.callCount == 1)
         #expect(second.fetcher.callCount == 1)
-        #expect(server.payload(SyncRecordName.usage(cursor)) == nil)
+        #expect(server.payload(SyncRecordName.usage(target)) == nil)
     }
 
     // MARK: History
@@ -279,53 +280,53 @@ final class RecordingSyncDelegate: SyncApplying {
     @Test func aProviderSwitchedOffOnOneMacStaysOnOnTheOther() async {
         let first = await mac("A", choices: .settingsOnly)
         let second = await mac("B", choices: .settingsOnly)
-        var settings = first.model.settings(for: .cursor)
+        var settings = first.model.settings(for: .openai)
         settings.isEnabled = false
         settings.setEnabled(false, for: .subscription)
 
-        first.model.setSettings(settings, for: .cursor)
+        first.model.setSettings(settings, for: .openai)
         await first.sync.pull()
         await second.sync.pull()
 
-        #expect(second.model.settings(for: .cursor).isEnabled)
-        #expect(second.model.settings(for: .cursor).isEnabled(.subscription))
+        #expect(second.model.settings(for: .openai).isEnabled)
+        #expect(second.model.settings(for: .openai).isEnabled(.subscription))
     }
 
     @Test func aProvidersOtherSettingsStillReachTheOtherMac() async {
         let first = await mac("A", choices: .settingsOnly)
         let second = await mac("B", choices: .settingsOnly)
-        var settings = first.model.settings(for: .cursor)
+        var settings = first.model.settings(for: .openai)
         settings.alertsEnabled = false
         settings.setRefreshInterval(.thirtyMinutes, for: .subscription)
 
-        first.model.setSettings(settings, for: .cursor)
+        first.model.setSettings(settings, for: .openai)
         await first.sync.pull()
         await second.sync.pull()
 
-        #expect(!second.model.settings(for: .cursor).alertsEnabled)
-        #expect(second.model.settings(for: .cursor).refreshInterval(for: .subscription) == .thirtyMinutes)
+        #expect(!second.model.settings(for: .openai).alertsEnabled)
+        #expect(second.model.settings(for: .openai).refreshInterval(for: .subscription) == .thirtyMinutes)
     }
 
     // MARK: Sharing a provider
 
     @Test func sharingAProviderMovesOnlyItsCredentials() async {
-        keychain.values[SimulatedMac.cursorToken] = nil
+        keychain.values[SimulatedMac.openAIAuth] = nil
         let mac = await mac("A", choices: .nothing)
-        mac.local.values[SimulatedMac.cursorToken] = "a"
+        mac.local.values[SimulatedMac.openAIAuth] = "a"
         mac.local.values[SimulatedMac.anthropicKey] = "x"
 
-        await mac.sync.setSharesUsage(true, of: .cursor)
+        await mac.sync.setSharesUsage(true, of: .openai)
 
-        #expect(keychain.values[SimulatedMac.cursorToken] == "a")
+        #expect(keychain.values[SimulatedMac.openAIAuth] == "a")
         #expect(keychain.values[SimulatedMac.anthropicKey] == nil)
-        #expect(mac.sync.choices.sharesUsage(of: .cursor))
+        #expect(mac.sync.choices.sharesUsage(of: .openai))
         #expect(!mac.sync.choices.sharesUsage(of: .anthropic))
     }
 
     @Test func onlyASharedProviderTakesTurns() async {
-        let first = await mac("A", choices: SyncChoices(sharedProviders: [.cursor]))
+        let first = await mac("A", choices: SyncChoices(sharedProviders: [.openai]))
         let second = await mac("B", choices: SyncChoices(sharedProviders: [.anthropic]))
-        second.local.values[SimulatedMac.cursorToken] = "b"
+        second.local.values[SimulatedMac.openAIAuth] = "b"
 
         await first.scheduledRefresh()
         clock.advance(60)
@@ -333,15 +334,15 @@ final class RecordingSyncDelegate: SyncApplying {
 
         #expect(first.fetcher.callCount == 1)
         #expect(second.fetcher.callCount == 1)
-        #expect(server.payload(SyncRecordName.usage(cursor)) != nil)
+        #expect(server.payload(SyncRecordName.usage(target)) != nil)
     }
 
     @Test func unsharingAProviderKeepsItsCredentialsHere() async {
-        let mac = await mac("A", choices: SyncChoices(sharedProviders: [.cursor]))
+        let mac = await mac("A", choices: SyncChoices(sharedProviders: [.openai]))
 
-        await mac.sync.setSharesUsage(false, of: .cursor)
+        await mac.sync.setSharesUsage(false, of: .openai)
 
-        #expect(mac.local.values[SimulatedMac.cursorToken] == "tok")
+        #expect(mac.local.values[SimulatedMac.openAIAuth] == "tok")
         #expect(mac.sync.choices == .nothing)
         #expect(mac.sync.status == .off)
     }
@@ -392,7 +393,7 @@ final class RecordingSyncDelegate: SyncApplying {
         #expect(!choices.sharesUsage(of: RefreshTarget(provider: .anthropic, half: .subscription)))
         #expect(choices.sharesUsage(of: RefreshTarget(provider: .anthropic, half: .api)))
         #expect(!choices.sharesSubscriptionData(of: .anthropic))
-        #expect(choices.sharesSubscriptionData(of: .cursor))
+        #expect(!choices.sharesSubscriptionData(of: .cursor))
     }
 
     @Test func anthropicSubscriptionFetchesLocally() async throws {

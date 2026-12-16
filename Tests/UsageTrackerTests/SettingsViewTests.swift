@@ -47,7 +47,7 @@ import Testing
         let cursor = ProviderRegistry.descriptor(for: .cursor)
         let anthropic = ProviderRegistry.descriptor(for: .anthropic)
 
-        #expect(SettingsHelp.fieldID(for: cursor, helpProvider: .cursor) == "session-token")
+        #expect(SettingsHelp.fieldID(for: cursor, helpProvider: .cursor) == "cursor-sign-in")
         #expect(SettingsHelp.fieldID(for: anthropic, helpProvider: .anthropic) == "claude-sign-in")
         #expect(SettingsHelp.fieldID(for: cursor, helpProvider: nil) == nil)
         #expect(SettingsHelp.fieldID(for: anthropic, helpProvider: .cursor) == nil)
@@ -86,7 +86,7 @@ import Testing
         let cursor = ProviderRegistry.descriptor(for: .cursor)
         let anthropic = ProviderRegistry.descriptor(for: .anthropic)
 
-        #expect(ProviderSettingsTab.holding(fieldID: "session-token", in: cursor) == .subscription)
+        #expect(ProviderSettingsTab.holding(fieldID: "cursor-sign-in", in: cursor) == .subscription)
         #expect(ProviderSettingsTab.holding(fieldID: "claude-sign-in", in: anthropic) == .subscription)
         #expect(ProviderSettingsTab.holding(fieldID: "admin-key", in: anthropic) == .api)
         #expect(ProviderSettingsTab.holding(fieldID: "api-budget", in: anthropic) == .api)
@@ -180,7 +180,7 @@ import Testing
     @Test func generalPreviewShowsEveryEnabledConfiguredProviderLeftToRightAsOnScreen() {
         let model = makeModel(configured: [
             CredentialKey(provider: .openai, fieldID: "admin-key"),
-            CredentialKey(provider: .cursor, fieldID: "session-token"),
+            CredentialKey(provider: .cursor, fieldID: "cursor-sign-in"),
         ])
 
         #expect(model.insertedProviders == [.cursor, .openai])
@@ -202,7 +202,7 @@ import Testing
     @Test func generalListsTheItemsWithACustomAppearanceInPreviewOrder() {
         let model = makeModel(configured: [
             CredentialKey(provider: .openai, fieldID: "admin-key"),
-            CredentialKey(provider: .cursor, fieldID: "session-token"),
+            CredentialKey(provider: .cursor, fieldID: "cursor-sign-in"),
         ])
         #expect(GeneralSettingsView.customAppearanceProviders(in: model).isEmpty)
 
@@ -217,7 +217,7 @@ import Testing
     }
 
     @Test func usingTheDefaultsSwitchesOnlyTheCustomAppearanceOff() {
-        let model = makeModel(configured: [CredentialKey(provider: .cursor, fieldID: "session-token")])
+        let model = makeModel(configured: [CredentialKey(provider: .cursor, fieldID: "cursor-sign-in")])
         var settings = model.settings(for: .cursor)
         settings.appearanceOverride = model.globalAppearance
         settings.setRefreshInterval(.tenMinutes, for: .subscription)
@@ -230,7 +230,7 @@ import Testing
     }
 
     @Test func switchingTheCustomAppearanceBackOnRestoresIt() {
-        let model = makeModel(configured: [CredentialKey(provider: .cursor, fieldID: "session-token")])
+        let model = makeModel(configured: [CredentialKey(provider: .cursor, fieldID: "cursor-sign-in")])
         var custom = model.globalAppearance
         custom.colored.toggle()
         var settings = model.settings(for: .cursor)
@@ -345,7 +345,7 @@ import Testing
 
         #expect(CredentialStorageNote.signsInOnTheWeb(anthropic.subscriptionFields))
         #expect(!CredentialStorageNote.signsInOnTheWeb(anthropic.apiFields))
-        #expect(!CredentialStorageNote.signsInOnTheWeb(ProviderRegistry.descriptor(for: .cursor).fields))
+        #expect(CredentialStorageNote.signsInOnTheWeb(ProviderRegistry.descriptor(for: .cursor).fields))
         #expect(CredentialStorageNote.webSignInText == "Stays on this Mac; each Mac signs in on its own.")
     }
 
@@ -491,6 +491,19 @@ import Testing
         #expect(!done("https://claude.ai/new", .cursor))
         #expect(done("https://chatgpt.com/", .chatGPT))
         #expect(!done("https://chatgpt.com/auth/login", .chatGPT))
+    }
+
+    @Test func cursorSignInDoneOnlyBackOnCursorDotCom() {
+        func done(_ url: String?) -> Bool {
+            WebSignInSheet.isSignInComplete(url: url.flatMap { URL(string: $0) }, signedIn: true, site: .cursor)
+        }
+
+        #expect(!done("https://authenticator.cursor.sh/?client_id=abc"))
+        #expect(!done("https://authenticator.cursor.sh/sign-up"))
+        #expect(!done("https://cursor.com/sign-in"))
+        #expect(done("https://cursor.com/dashboard"))
+        #expect(done("https://www.cursor.com/dashboard/usage"))
+        #expect(!done(nil))
     }
 
     @Test func anthropicSyncCopyKeepsThePlanOnEachMac() {

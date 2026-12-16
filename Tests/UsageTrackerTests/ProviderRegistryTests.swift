@@ -51,15 +51,18 @@ import Testing
         let descriptor = ProviderRegistry.descriptor(for: .cursor)
 
         #expect(descriptor.displayName == "Cursor")
-        #expect(descriptor.fields.map(\.id) == ["session-token"])
+        #expect(descriptor.fields.map(\.id) == ["cursor-sign-in"])
         #expect(descriptor.capabilities == ProviderCapabilities(
             hasSubscription: true, hasAPISpend: false, hasCycle: true, hasDailyChart: true, canStartSession: false
         ))
         #expect(descriptor.longWindowID == "cycle")
-        #expect(descriptor.fields[0].title == "Session token")
+        #expect(descriptor.fields[0].title == "Cursor account")
         #expect(!descriptor.fields[0].isMultiline)
-        #expect(descriptor.fields[0].helpSteps.count == 3)
-        #expect(descriptor.fields[0].copyChip == "WorkosCursorSessionToken")
+        #expect(descriptor.fields[0].helpSteps == ["If Google or GitHub sign-in doesn't work here, sign in with your email instead."])
+        #expect(descriptor.fields[0].copyChip == nil)
+        #expect(descriptor.fields[0].entry == .webSignIn)
+        #expect(descriptor.fields[0].half == .subscription)
+        #expect(descriptor.localOnlyHalves == [.subscription])
     }
 
     @Test func anthropicAndOpenAIHaveBothHalves() {

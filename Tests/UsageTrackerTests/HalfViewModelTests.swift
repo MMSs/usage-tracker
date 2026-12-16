@@ -19,7 +19,7 @@ func makeReport(_ percent: Double = 10) -> ProviderReport {
     let cache = MemoryReportCache()
     let history = MemoryUsageHistoryStore()
     let fetcher = StubReportFetcher(result: .success(makeReport()))
-    let key = CredentialKey(provider: .cursor, fieldID: "session-token")
+    let key = CredentialKey(provider: .cursor, fieldID: "cursor-sign-in")
 
     private var fields: [CredentialField] {
         ProviderRegistry.descriptor(for: .cursor).subscriptionFields
@@ -52,7 +52,7 @@ func makeReport(_ percent: Double = 10) -> ProviderReport {
         #expect(!model.isStale)
         #expect(model.lastSuccess == now)
         #expect(cache.cached(provider: .cursor, half: .subscription) == CachedReport(report: makeReport(), fetchedAt: now))
-        #expect(fetcher.lastCredentials == ["session-token": "tok"])
+        #expect(fetcher.lastCredentials == ["cursor-sign-in": "tok"])
     }
 
     @Test func blankCredentialIsUnconfigured() async {
@@ -324,7 +324,7 @@ func makeReport(_ percent: Double = 10) -> ProviderReport {
         await model.credentialsChanged()
         #expect(model.status == .ready)
         #expect(!model.scheduledRetriesBlocked)
-        #expect(fetcher.lastCredentials == ["session-token": "new"])
+        #expect(fetcher.lastCredentials == ["cursor-sign-in": "new"])
         #expect(fetcher.callCount == 2)
     }
 
@@ -403,7 +403,7 @@ func makeReport(_ percent: Double = 10) -> ProviderReport {
     let store = MemoryCredentialStore()
     let cache = MemoryReportCache()
     let fetcher = StubReportFetcher(result: .success(makeReport()))
-    let key = CredentialKey(provider: .cursor, fieldID: "session-token")
+    let key = CredentialKey(provider: .cursor, fieldID: "cursor-sign-in")
 
     private func makeModel() -> HalfViewModel {
         let now = now
@@ -909,7 +909,7 @@ final class StubOrganizationScopedFetcher: ReportFetching, OrganizationScopedFet
     }
 
     @Test func aFetcherWithoutOrganizationsHasNone() async {
-        store.values[CredentialKey(provider: .cursor, fieldID: "session-token")] = "tok"
+        store.values[CredentialKey(provider: .cursor, fieldID: "cursor-sign-in")] = "tok"
         let model = HalfViewModel(
             provider: .cursor, half: .subscription,
             fields: ProviderRegistry.descriptor(for: .cursor).subscriptionFields,
@@ -1073,7 +1073,7 @@ final class StubOrganizationScopedFetcher: ReportFetching, OrganizationScopedFet
 
     private func makeModel() -> HalfViewModel {
         let now = now
-        store.values[CredentialKey(provider: .cursor, fieldID: "session-token")] = "tok"
+        store.values[CredentialKey(provider: .cursor, fieldID: "cursor-sign-in")] = "tok"
         return HalfViewModel(
             provider: .cursor, half: .subscription, fields: ProviderRegistry.descriptor(for: .cursor).subscriptionFields,
             fetcher: fetcher, credentialStore: store, cache: cache, history: history, now: { now }

@@ -85,7 +85,7 @@ import Testing
     }
 
     @Test func aFailedHalfWithACachedReportIsExplained() async throws {
-        store.values[CredentialKey(provider: .cursor, fieldID: "session-token")] = "tok"
+        store.values[CredentialKey(provider: .cursor, fieldID: "cursor-sign-in")] = "tok"
         let model = makeModel(.cursor, now: { t1 })
         await model.refresh(manual: false)
         subFetcher.result = .failure(.httpStatus(502))
@@ -282,7 +282,7 @@ import Testing
     }
 
     @Test func aProviderThatCannotStartIsNeverClosed() async {
-        store.values[CredentialKey(provider: .cursor, fieldID: "session-token")] = "tok"
+        store.values[CredentialKey(provider: .cursor, fieldID: "cursor-sign-in")] = "tok"
         subFetcher.fetchResult = .success(sessionReport(resetsAt: nil))
         let model = makeModel(.cursor)
         await model.refresh(manual: true)

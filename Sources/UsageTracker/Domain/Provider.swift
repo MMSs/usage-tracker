@@ -114,23 +114,23 @@ enum ProviderRegistry {
         ),
         fields: [
             CredentialField(
-                id: "session-token",
+                id: "cursor-sign-in",
                 half: .subscription,
-                title: "Session token",
+                title: "Cursor account",
                 isMultiline: false,
                 helpSteps: [
-                    "Sign in to the [Cursor dashboard](https://cursor.com/dashboard) in Chrome.",
-                    "Press **⌥⌘I** and open **Application › Cookies › cursor.com**.",
-                    "Copy the value of `WorkosCursorSessionToken` and paste it into Settings.",
+                    "If Google or GitHub sign-in doesn't work here, sign in with your email instead.",
                 ],
-                copyChip: "WorkosCursorSessionToken"
+                copyChip: nil,
+                entry: .webSignIn
             ),
         ],
         services: [.subscription: HalfService(name: "Cursor", host: "cursor.com")],
         shortWindowID: nil,
         longWindowID: "cycle",
         meterNames: MeterNames(short: "Today", long: "Cycle"),
-        dashboards: [.subscription: URL(string: "https://cursor.com/dashboard/usage")!]
+        dashboards: [.subscription: URL(string: "https://cursor.com/dashboard/usage")!],
+        localOnlyHalves: [.subscription]
     )
 
     private static let anthropic = ProviderDescriptor(

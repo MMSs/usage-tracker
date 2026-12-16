@@ -16,6 +16,8 @@ struct WebSite: Sendable, Equatable {
     let matchesPrefix: Bool
     /// Paths that mean the sheet is still signing in.
     let loginPathPrefixes: [String]
+    /// Hosts of the site's own domains that only serve sign-in, whatever the path.
+    let loginHosts: [String]
     /// The prefix of the site's web API, which request paths are relative to.
     let apiPrefix: String
     /// Whether requests carry a bearer token the page fetches first.
@@ -30,6 +32,7 @@ struct WebSite: Sendable, Equatable {
         signInCookie: "sessionKey",
         matchesPrefix: false,
         loginPathPrefixes: ["/login", "/magic-link"],
+        loginHosts: [],
         apiPrefix: "/api/",
         bearer: false
     )
@@ -43,6 +46,7 @@ struct WebSite: Sendable, Equatable {
         signInCookie: "WorkosCursorSessionToken",
         matchesPrefix: false,
         loginPathPrefixes: ["/login", "/sign-in"],
+        loginHosts: ["authenticator.cursor.sh"],
         apiPrefix: "/api/",
         bearer: false
     )
@@ -56,6 +60,7 @@ struct WebSite: Sendable, Equatable {
         signInCookie: "__Secure-next-auth.session-token",
         matchesPrefix: true,
         loginPathPrefixes: ["/auth"],
+        loginHosts: [],
         apiPrefix: "/backend-api/",
         bearer: true
     )
@@ -72,6 +77,11 @@ struct WebSite: Sendable, Equatable {
     func isSignInCookie(name: String, domain: String) -> Bool {
         let nameMatches = matchesPrefix ? name.hasPrefix(signInCookie) : name == signInCookie
         return nameMatches && owns(domain)
+    }
+
+    /// Whether a host only serves signing in.
+    func isLoginHost(_ host: String) -> Bool {
+        loginHosts.contains(host.lowercased())
     }
 
     /// Whether a page path is still part of signing in.

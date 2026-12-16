@@ -281,7 +281,7 @@ struct WebSignInSheet: View {
             return false
         }
 
-        return !site.isLoginPath(url.path())
+        return !site.isLoginHost(host) && !site.isLoginPath(url.path())
     }
 }
 

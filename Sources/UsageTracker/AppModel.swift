@@ -685,12 +685,13 @@ final class AppModel: ObservableObject {
         for provider: Provider,
         organizationStore: OrganizationSelectionStoring,
         claude: (usage: AnthropicUsageFetching, organizations: OrganizationSelectionStoring),
+        cursorUsage: CursorUsageService,
         credentialStore: CredentialStoring,
         models: SessionModelStoring
     ) -> (subscription: ReportFetching?, api: ReportFetching?) {
         switch provider {
         case .cursor:
-            (CursorReportService(service: CursorUsageService()), nil)
+            (CursorReportService(service: cursorUsage), nil)
         case .anthropic:
             (
                 AnthropicSubscriptionReportService(
@@ -784,7 +785,8 @@ final class AppModel: ObservableObject {
 
         // Each Mac signs in on its own; nothing of it is in Keychain or synced.
         let claudeSession = WebSession(site: .claude)
-        let webSessions: [Provider: WebSession] = [.anthropic: claudeSession]
+        let cursorSession = WebSession(site: .cursor)
+        let webSessions: [Provider: WebSession] = [.anthropic: claudeSession, .cursor: cursorSession]
         let credentialStore: CredentialStoring = WebSessionCredentialStore(
             inner: syncingCredentials ?? localCredentials,
             isSignedIn: { provider in
@@ -806,6 +808,7 @@ final class AppModel: ObservableObject {
 
         let models = UserDefaultsSessionModelStore()
         let claudeUsage = AnthropicUsageService(web: claudeSession)
+        let cursorUsage = CursorUsageService(web: cursorSession)
         // The claude.ai organization belongs to this Mac's sign-in, so its choice stays here.
         let claudeOrganizations = UserDefaultsOrganizationSelectionStore()
 
@@ -814,6 +817,7 @@ final class AppModel: ObservableObject {
                 for: descriptor.id,
                 organizationStore: organizationStore,
                 claude: (claudeUsage, claudeOrganizations),
+                cursorUsage: cursorUsage,
                 credentialStore: credentialStore,
                 models: models
             )

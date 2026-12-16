@@ -15,18 +15,14 @@ final class CursorReportService: ReportFetching {
     }
 
     func fetchReport(credentials: [String: String], today: Date) async throws -> ProviderReport {
-        guard let token = credentials["session-token"] else {
-            throw FetchError.unauthorized
-        }
-
-        let usageResponse = try await usage.fetchUsage(token: token)
+        let usageResponse = try await usage.fetchUsage()
         let calendar = Calendar.current
         let probe = CursorReportMapper.map(usage: usageResponse, daily: nil, today: today, calendar: calendar)
 
         var dailyResponse: DailySpendResponse?
         if let period = probe.spend?.period {
             do {
-                dailyResponse = try await daily.fetchDailySpend(token: token, periodStart: period.start, periodEnd: period.end)
+                dailyResponse = try await daily.fetchDailySpend(periodStart: period.start, periodEnd: period.end)
             } catch is CancellationError {
                 throw CancellationError()
             } catch {
