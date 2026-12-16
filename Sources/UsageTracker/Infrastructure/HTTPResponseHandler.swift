@@ -8,10 +8,8 @@ enum HTTPResponseHandler {
         .notConnectedToInternet, .networkConnectionLost, .dataNotAllowed, .internationalRoamingOff,
     ]
 
-    /// `overrides` replaces the shared error for a status, for a service that
-    /// must tell it apart from the statuses mapped alongside it.
     @MainActor
-    static func data(for request: URLRequest, client: HTTPClient, overrides: [Int: any Error] = [:]) async throws -> Data {
+    static func data(for request: URLRequest, client: HTTPClient) async throws -> Data {
         let method = request.httpMethod ?? "GET"
         let endpoint = LogFormat.endpoint(request.url)
         let start = ContinuousClock.now
@@ -50,7 +48,6 @@ enum HTTPResponseHandler {
             data: data,
             method: method,
             endpoint: endpoint,
-            overrides: overrides,
             retryAfter: httpResponse.value(forHTTPHeaderField: "Retry-After"),
             milliseconds: milliseconds
         )
@@ -65,7 +62,6 @@ enum HTTPResponseHandler {
         data: Data,
         method: String,
         endpoint: String,
-        overrides: [Int: any Error] = [:],
         retryAfter header: String? = nil,
         milliseconds: Int? = nil
     ) throws -> Data {
@@ -82,10 +78,6 @@ enum HTTPResponseHandler {
         }
 
         guard (200...299).contains(status) else {
-            if let error = overrides[status] {
-                throw error
-            }
-
             switch status {
             case 401:
                 throw FetchError.unauthorized

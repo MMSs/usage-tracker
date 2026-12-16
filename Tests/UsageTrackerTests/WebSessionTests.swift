@@ -189,6 +189,8 @@ struct WebSiteTests {
         #expect(script.contains("headers[\"authorization\"] = \"Bearer \" + sessionJSON.accessToken"))
         #expect(script.contains("headers[\"chatgpt-account-id\"] = sessionJSON.account.id"))
         #expect(script.contains("return { status: 401, contentType: null, retryAfter: null, body: \"\" };"))
+        // A failed session read keeps its status and headers, so a challenge is not a sign-out.
+        #expect(script.contains("status: session.status,\n        contentType: session.headers.get(\"content-type\")"))
 
         // Every object the script returns carries only these keys.
         let returns = try Regex(#"return \{([^}]*)\}"#)
