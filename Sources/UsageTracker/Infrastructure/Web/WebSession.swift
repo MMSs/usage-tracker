@@ -148,7 +148,7 @@ final class WebSession: WebRequesting {
     /// access token and account it names on the request. The token stays in
     /// the page: only the request's status, headers and body come back. A
     /// session without a token answers a synthetic 401, which reads as signed
-    /// out; a failed session read passes its status and headers through, never
+    /// out. A session read that failed or is not JSON (an interstitial page) passes its status and headers through, never
     /// its body, so a challenge or a 429 is not read as signed out.
     static func fetchScript(apiPrefix: String, bearer: Bool = false) -> String {
         let bearerStep = bearer ? """
@@ -166,11 +166,16 @@ final class WebSession: WebRequesting {
                 body: ""
             };
         }
-        let sessionJSON = null;
+        let sessionJSON;
         try {
             sessionJSON = await session.json();
         } catch (error) {
-            sessionJSON = null;
+            return {
+                status: session.status,
+                contentType: session.headers.get("content-type"),
+                retryAfter: session.headers.get("retry-after"),
+                body: ""
+            };
         }
         if (!sessionJSON || typeof sessionJSON.accessToken !== "string" || sessionJSON.accessToken === "") {
             return { status: 401, contentType: null, retryAfter: null, body: "" };

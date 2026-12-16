@@ -189,6 +189,8 @@ struct WebSiteTests {
         #expect(script.contains("headers[\"authorization\"] = \"Bearer \" + sessionJSON.accessToken"))
         #expect(script.contains("headers[\"chatgpt-account-id\"] = sessionJSON.account.id"))
         #expect(script.contains("return { status: 401, contentType: null, retryAfter: null, body: \"\" };"))
+        // A session page that is not JSON keeps its status, so it decodes as an error, not a sign-out.
+        #expect(script.contains("sessionJSON = await session.json();\n} catch (error) {\n    return {\n        status: session.status,"))
         // A failed session read keeps its status and headers, so a challenge is not a sign-out.
         #expect(script.contains("status: session.status,\n        contentType: session.headers.get(\"content-type\")"))
 
