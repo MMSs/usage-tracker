@@ -126,7 +126,7 @@ import Testing
         #expect(model.isConfigured)
         await model.refresh(manual: true)
         #expect(model.isConfigured)
-        #expect(model.subscription?.status == .unconfigured)
+        #expect(model.subscription?.status == .needsSignIn)
         #expect(model.api?.status == .ready)
     }
 
@@ -135,6 +135,16 @@ import Testing
         await model.refresh(manual: true)
         #expect(!model.isConfigured)
         #expect(model.updatedAt == nil)
+    }
+
+    @Test func onlyAWebSignInHalfAsksForASignIn() async {
+        let model = makeModel(.anthropic, now: { t1 })
+        await model.refresh(manual: true)
+        #expect(model.subscription?.status == .needsSignIn)
+        #expect(model.subscription?.isActive == true)
+        // A pasted API key that is missing stays out of sight.
+        #expect(model.api?.status == .unconfigured)
+        #expect(model.api?.isActive == false)
     }
 
     @Test func onlyTheSubscriptionHalfRecordsHistory() async {

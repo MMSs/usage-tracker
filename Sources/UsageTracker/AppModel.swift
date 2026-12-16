@@ -658,7 +658,7 @@ final class AppModel: ObservableObject {
             return [ProviderRegistry.all[0].id]
         }
 
-        return providers.filter { $0.isConfigured && $0.isEnabled && $0.hasActiveHalf }.map(\.id)
+        return providers.filter { $0.isEnabled && $0.hasActiveHalf }.map(\.id)
     }
 
     /// Items in the order the menu bar shows them, left to right. NSStatusBar
@@ -678,7 +678,8 @@ final class AppModel: ObservableObject {
     /// True while nothing is configured, so the menu bar holds only the
     /// app's set-up item rather than any usage.
     var showsSetUpItem: Bool {
-        !providers.contains(where: \.isConfigured)
+        // A half asking for a sign-in has its own item, which says so.
+        !providers.contains { $0.isConfigured || ($0.isEnabled && $0.hasActiveHalf) }
     }
 
     /// The one provider item that carries the update dot: the leftmost item,

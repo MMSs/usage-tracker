@@ -4,10 +4,13 @@ enum MenuBarStatus: Equatable {
     case expired, error, loading
     /// VoiceOver says what to set up.
     case chooseOrganization
+    /// A web sign-in half that isn't signed in on this Mac.
+    case signIn
 
     var title: String {
         switch self {
         case .chooseOrganization: "Set up"
+        case .signIn: "Sign in"
         case .expired: "Expired"
         case .error: "Error"
         case .loading: "Loading"
@@ -75,6 +78,8 @@ enum HalfDisplay: Equatable {
             return "\(half.displayName): credential expired"
         case .status(.chooseOrganization):
             return "\(half.displayName): choose an organization"
+        case .status(.signIn):
+            return "\(half.displayName): sign in required"
         case let .status(status):
             return status.title
         case let .meters(meters, _, errorMark):
@@ -231,6 +236,10 @@ enum MenuBarItemBuilder {
         // Nothing is fetched until the user chooses.
         if snapshot.status == .needsOrganization {
             return .status(.chooseOrganization)
+        }
+
+        if snapshot.status == .needsSignIn {
+            return .status(.signIn)
         }
 
         guard let report = snapshot.report else {

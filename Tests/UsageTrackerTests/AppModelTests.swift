@@ -756,6 +756,19 @@ import Testing
         #expect(!model.showsSetUpItem)
     }
 
+    @Test func anEnabledPlanWithNoSignInGetsAnItemThatAsksForOne() throws {
+        let model = makeModel()
+        model.setSettings(ProviderSettings(isAPIEnabled: false), for: .anthropic)
+
+        #expect(!model.showsSetUpItem)
+        #expect(model.insertedProviders == [.anthropic])
+        let item = try #require(model.providers.first { $0.id == .anthropic }?.snapshot(.subscription))
+        #expect(item.status == .needsSignIn)
+
+        model.setSettings(ProviderSettings(isSubscriptionEnabled: false, isAPIEnabled: false), for: .anthropic)
+        #expect(model.showsSetUpItem)
+    }
+
     @Test func insertedProvidersContainsOnlyConfiguredProviders() {
         credentials.values[CredentialKey(provider: .anthropic, fieldID: "admin-key")] = "secret"
         let model = makeModel(apiFetchers: [.anthropic: StubReportFetcher(result: .success(makeReport(2)))])
@@ -1427,7 +1440,7 @@ import Testing
     @Test func aMacThatNeverSignedInIsNotSetUpAtLaunch() {
         let provider = makeProvider()
 
-        #expect(provider.subscription?.status == .unconfigured)
+        #expect(provider.subscription?.status == .needsSignIn)
         #expect(!provider.isConfigured)
     }
 
@@ -1439,7 +1452,7 @@ import Testing
         signedIn = false
         await AppModel.webSignInKnown(false, provider: provider) { await AppModel.claudeSignInChanged(usage: usage, provider: provider) }
 
-        #expect(provider.subscription?.status == .unconfigured)
+        #expect(provider.subscription?.status == .needsSignIn)
         #expect(!provider.isConfigured)
         #expect(cache.cached(provider: .anthropic, half: .subscription) == nil)
         #expect(selections.selections[.anthropic] == nil)
@@ -1479,7 +1492,7 @@ import Testing
         signedIn = false
         await AppModel.claudeSignInChanged(usage: usage, provider: provider)
 
-        #expect(provider.subscription?.status == .unconfigured)
+        #expect(provider.subscription?.status == .needsSignIn)
         #expect(provider.subscription?.report == nil)
         #expect(provider.subscription?.selectedOrganizationID == nil)
         #expect(selections.selections[.anthropic] == nil)

@@ -63,6 +63,10 @@ struct ProviderStatus: Equatable {
             return ProviderStatus(text: "Unable to refresh", tone: .warning)
         }
 
+        if statuses.contains(.needsSignIn) {
+            return ProviderStatus(text: "Sign in required", tone: .neutral)
+        }
+
         if statuses.contains(.needsOrganization) {
             return ProviderStatus(text: "Choose an organization", tone: .neutral)
         }

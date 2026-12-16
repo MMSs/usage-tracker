@@ -33,11 +33,11 @@ func makeReport(_ percent: Double = 10) -> ProviderReport {
         )
     }
 
-    @Test func noCredentialIsUnconfigured() async {
+    @Test func noSignInAsksForOne() async {
         cache.store(CachedReport(report: makeReport(), fetchedAt: now), provider: .cursor, half: .subscription)
         let model = makeModel()
         await model.refresh(manual: true)
-        #expect(model.status == .unconfigured)
+        #expect(model.status == .needsSignIn)
         #expect(!model.isConfigured)
         #expect(fetcher.callCount == 0)
         #expect(cache.cached(provider: .cursor, half: .subscription) == nil)
@@ -55,11 +55,11 @@ func makeReport(_ percent: Double = 10) -> ProviderReport {
         #expect(fetcher.lastCredentials == ["cursor-sign-in": WebSessionCredentialStore.signedInValue])
     }
 
-    @Test func blankCredentialIsUnconfigured() async {
+    @Test func blankSignInAsksForOne() async {
         store.values[key] = "   \n"
         let model = makeModel()
         await model.refresh(manual: true)
-        #expect(model.status == .unconfigured)
+        #expect(model.status == .needsSignIn)
         #expect(fetcher.callCount == 0)
     }
 
@@ -147,9 +147,9 @@ func makeReport(_ percent: Double = 10) -> ProviderReport {
         #expect(model.report == nil)
     }
 
-    @Test func noCredentialAtInitIsUnconfigured() {
+    @Test func noSignInAtInitAsksForOne() {
         let model = makeModel()
-        #expect(model.status == .unconfigured)
+        #expect(model.status == .needsSignIn)
     }
 
     @Test func throwingStoreAtInitIsAnErrorButKeepsCachedReport() {
@@ -254,7 +254,7 @@ func makeReport(_ percent: Double = 10) -> ProviderReport {
         gate.resume()
         await task.value
 
-        #expect(model.status == .unconfigured)
+        #expect(model.status == .needsSignIn)
         #expect(model.report == nil)
         #expect(model.lastSuccess == nil)
         #expect(cache.cached(provider: .cursor, half: .subscription) == nil)
@@ -266,7 +266,7 @@ func makeReport(_ percent: Double = 10) -> ProviderReport {
         await model.refresh(manual: true)
         store.values[key] = nil
         await model.credentialsChanged()
-        #expect(model.status == .unconfigured)
+        #expect(model.status == .needsSignIn)
         #expect(model.report == nil)
         #expect(model.lastSuccess == nil)
         #expect(cache.cached(provider: .cursor, half: .subscription) == nil)
@@ -593,7 +593,7 @@ func makeReport(_ percent: Double = 10) -> ProviderReport {
         await model.refresh(manual: true)
         store.values[key] = nil
         await model.credentialsChanged()
-        #expect(model.status == .unconfigured)
+        #expect(model.status == .needsSignIn)
         #expect(model.lastFailure == nil)
     }
 
@@ -899,7 +899,7 @@ final class StubOrganizationScopedFetcher: ReportFetching, OrganizationScopedFet
 
         #expect(fetcher.resetCount == 1)
         #expect(fetcher.selectedOrganizationID == nil)
-        #expect(model.status == (replaced ? .needsOrganization : .unconfigured))
+        #expect(model.status == (replaced ? .needsOrganization : .needsSignIn))
         #expect(model.organizations == (replaced ? two : []))
     }
 

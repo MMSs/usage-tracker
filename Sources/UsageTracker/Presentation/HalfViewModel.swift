@@ -6,6 +6,9 @@ enum HalfStatus: Equatable, Sendable {
     /// The credential sees several organizations and none is chosen; nothing
     /// is fetched until the user picks one.
     case needsOrganization
+    /// A web sign-in half with no sign-in on this Mac: shown, so the user
+    /// knows to sign in, but nothing is fetched.
+    case needsSignIn
 }
 
 /// One independently fetched half (subscription or API spend) of a provider.
@@ -42,6 +45,8 @@ final class HalfViewModel: ObservableObject {
 
     private let provider: Provider
     private let credentialFieldIDs: [String]
+    /// Every credential field is a web sign-in, so a missing one asks the user to sign in.
+    private let signsInOnTheWeb: Bool
     private let fetcher: ReportFetching
     private let credentialStore: CredentialStoring
     private let cache: ReportCaching
@@ -52,7 +57,8 @@ final class HalfViewModel: ObservableObject {
     /// True while a fetch is running, whoever started it; unlike `.loading` it also covers a half that already has a report.
     @Published private(set) var isRefreshing = false
 
-    var isConfigured: Bool { status != .unconfigured }
+    /// Holds a credential or sign-in; a half waiting for a sign-in does not.
+    var isConfigured: Bool { status != .unconfigured && status != .needsSignIn }
 
     /// True when the credential sees more than one organization, so Settings offers the choice.
     var offersOrganizationChoice: Bool { organizations.count > 1 }
@@ -87,6 +93,7 @@ final class HalfViewModel: ObservableObject {
         self.half = half
         // The budget is a plain setting, not a credential.
         self.credentialFieldIDs = fields.map(\.id).filter { $0 != "api-budget" }
+        self.signsInOnTheWeb = CredentialStorageNote.signsInOnTheWeb(fields)
         self.fetcher = fetcher
         self.credentialStore = credentialStore
         self.cache = cache
@@ -110,6 +117,7 @@ final class HalfViewModel: ObservableObject {
             // A choice made for a credential that is gone means nothing now.
             organizationScope?.resetOrganizations()
             selectedOrganizationID = nil
+            status = signsInOnTheWeb ? .needsSignIn : .unconfigured
             return
         }
 
@@ -138,8 +146,9 @@ final class HalfViewModel: ObservableObject {
         objectWillChange.send()
     }
 
-    /// Enabled and holding a credential: the half takes part in the item and the popover.
-    var isActive: Bool { isEnabled && isConfigured }
+    /// Enabled and holding a credential, or asking for a sign-in: the half
+    /// takes part in the item and the popover.
+    var isActive: Bool { isEnabled && (isConfigured || status == .needsSignIn) }
 
     func refresh(manual: Bool) async {
         let name = logName
@@ -447,7 +456,7 @@ final class HalfViewModel: ObservableObject {
     }
 
     private func markUnconfigured() {
-        status = .unconfigured
+        status = signsInOnTheWeb ? .needsSignIn : .unconfigured
         report = nil
         lastSuccess = nil
         lastFailure = nil

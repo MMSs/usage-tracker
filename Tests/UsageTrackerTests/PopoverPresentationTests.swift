@@ -214,6 +214,15 @@ private func cycleMoney(limit: Decimal?) -> MoneyRow {
         #expect(message == HalfErrorMessage(text: "API spend: Credential expired — replace it in Settings", fix: nil, severity: .critical))
     }
 
+    @Test func aMissingSignInSaysWhereToSignIn() throws {
+        let message = try #require(PopoverPresentation.halfError(
+            half: .subscription, status: .needsSignIn, failure: nil, service: Self.claude
+        ))
+        #expect(message.text == "Plan usage: Sign in to claude.ai in Settings")
+        #expect(message.severity == .notice)
+        #expect(message.line == "Plan usage: Sign in to claude.ai to see it.")
+    }
+
     @Test func needingAnOrganizationAsksForAChoiceInsteadOfAnError() throws {
         let message = try #require(PopoverPresentation.halfError(
             half: .subscription, status: .needsOrganization, failure: .needsOrganization, service: Self.claude

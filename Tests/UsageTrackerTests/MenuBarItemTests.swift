@@ -261,6 +261,15 @@ private func apiReport(spent: Decimal) -> ProviderReport {
         #expect(item.api == nil)
     }
 
+    @Test func aMissingSignInAsksForOneWithoutAnErrorBadge() throws {
+        let signedOut = HalfSnapshot(status: .needsSignIn, report: nil, isStale: true)
+        let item = try #require(build(.anthropic, subscription: signedOut))
+        #expect(item.subscription == .status(.signIn))
+        #expect(!item.logoBadge)
+        #expect(MenuBarStatus.signIn.title == "Sign in")
+        #expect(HalfDisplay.status(.signIn).accessibilityText(half: .subscription) == "Plan usage: sign in required")
+    }
+
     @Test func loadingWithoutReportIsStatus() throws {
         let loading = HalfSnapshot(status: .loading, report: nil, isStale: true)
         #expect(try #require(build(.anthropic, subscription: loading)).subscription == .status(.loading))
