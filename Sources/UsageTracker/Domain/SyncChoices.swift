@@ -10,11 +10,23 @@ struct SyncChoices: Equatable, Sendable {
     /// reports, history, fetch turns, session starts and organization choice
     /// through CloudKit, so the Macs take turns asking it.
     var sharedProviders: Set<Provider>
+    /// The halves kept on each Mac, from the provider registry. Tests stand
+    /// in their own, since no subscription half is shared in production.
+    var localOnlyHalves: [Provider: Set<Half>]
 
-    init(sharesSettings: Bool = false, sharedProviders: Set<Provider> = []) {
+    init(
+        sharesSettings: Bool = false,
+        sharedProviders: Set<Provider> = [],
+        localOnlyHalves: [Provider: Set<Half>] = Self.registryLocalOnlyHalves
+    ) {
         self.sharesSettings = sharesSettings
         self.sharedProviders = sharedProviders
+        self.localOnlyHalves = localOnlyHalves
     }
+
+    static let registryLocalOnlyHalves = Dictionary(
+        uniqueKeysWithValues: ProviderRegistry.all.map { ($0.id, $0.localOnlyHalves) }
+    )
 
     static let nothing = SyncChoices()
     static let everything = SyncChoices(sharesSettings: true, sharedProviders: Set(Provider.allCases))
@@ -30,7 +42,7 @@ struct SyncChoices: Equatable, Sendable {
     /// and the half is not kept on each Mac.
     func sharesUsage(of target: RefreshTarget) -> Bool {
         sharesUsage(of: target.provider)
-            && !ProviderRegistry.descriptor(for: target.provider).localOnlyHalves.contains(target.half)
+            && !(localOnlyHalves[target.provider]?.contains(target.half) ?? false)
     }
 
     /// Whether the provider's subscription-side history, organization choice

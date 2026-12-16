@@ -114,7 +114,7 @@ final class WebSession: WebRequesting {
 
         let result: Any?
         do {
-            result = try await evaluate(Self.fetchScript(apiPrefix: site.apiPrefix), arguments)
+            result = try await evaluate(Self.fetchScript(apiPrefix: site.apiPrefix, bearer: site.bearer), arguments)
         } catch {
             try Task.checkCancellation()
             throw networkFailure()
@@ -143,15 +143,53 @@ final class WebSession: WebRequesting {
     /// `method`, `body` (base64 or null) and `accept` as arguments. A network
     /// failure is returned rather than thrown so Swift can tell it apart.
     /// `apiPrefix` is one of the fixed `WebSite` values, never user input.
-    static func fetchScript(apiPrefix: String) -> String {
-        """
+    ///
+    /// With `bearer`, the page first reads its own session and sends the
+    /// access token and account it names on the request. The token stays in
+    /// the page: only the request's status, headers and body come back. A
+    /// session without a token answers a synthetic 401, which reads as signed
+    /// out; any other failure of the session read passes its status through.
+    static func fetchScript(apiPrefix: String, bearer: Bool = false) -> String {
+        let bearerStep = bearer ? """
+        let session;
+        try {
+            session = await fetch("/api/auth/session", { credentials: "include", headers: { accept: "application/json" } });
+        } catch (error) {
+            return { networkError: String(error && error.name) };
+        }
+        if (!session.ok && session.status !== 401 && session.status !== 403) {
+            return {
+                status: session.status,
+                contentType: null,
+                retryAfter: session.headers.get("retry-after"),
+                body: ""
+            };
+        }
+        let sessionJSON = null;
+        try {
+            sessionJSON = session.ok ? await session.json() : null;
+        } catch (error) {
+            sessionJSON = null;
+        }
+        if (!sessionJSON || typeof sessionJSON.accessToken !== "string" || sessionJSON.accessToken === "") {
+            return { status: 401, contentType: null, retryAfter: null, body: "" };
+        }
+        headers["authorization"] = "Bearer " + sessionJSON.accessToken;
+        if (sessionJSON.account && typeof sessionJSON.account.id === "string") {
+            headers["chatgpt-account-id"] = sessionJSON.account.id;
+        }
+        sessionJSON = null;
+
+        """ : ""
+
+        return """
         const headers = { accept: accept };
         const init = { method: method, headers: headers, credentials: "include" };
         if (body !== null) {
             headers["content-type"] = "application/json";
             init.body = Uint8Array.from(atob(body), (c) => c.charCodeAt(0));
         }
-        let response;
+        \(bearerStep)let response;
         try {
             response = await fetch("\(apiPrefix)" + path, init);
         } catch (error) {

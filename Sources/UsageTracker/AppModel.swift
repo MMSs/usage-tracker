@@ -692,7 +692,7 @@ final class AppModel: ObservableObject {
         organizationStore: OrganizationSelectionStoring,
         claude: (usage: AnthropicUsageFetching, organizations: OrganizationSelectionStoring),
         cursorUsage: CursorUsageService,
-        credentialStore: CredentialStoring,
+        openAIUsage: OpenAIUsageFetching,
         models: SessionModelStoring
     ) -> (subscription: ReportFetching?, api: ReportFetching?) {
         switch provider {
@@ -709,12 +709,7 @@ final class AppModel: ObservableObject {
             )
         case .openai:
             (
-                OpenAISubscriptionReportService(
-                    usage: OpenAIUsageService(),
-                    tokens: OpenAITokenService(),
-                    credentialStore: credentialStore,
-                    models: models
-                ),
+                OpenAISubscriptionReportService(usage: openAIUsage),
                 OpenAIAPIReportService(service: OpenAICostService())
             )
         }
@@ -792,7 +787,8 @@ final class AppModel: ObservableObject {
         // Each Mac signs in on its own; nothing of it is in Keychain or synced.
         let claudeSession = WebSession(site: .claude)
         let cursorSession = WebSession(site: .cursor)
-        let webSessions: [Provider: WebSession] = [.anthropic: claudeSession, .cursor: cursorSession]
+        let chatGPTSession = WebSession(site: .chatGPT)
+        let webSessions: [Provider: WebSession] = [.anthropic: claudeSession, .cursor: cursorSession, .openai: chatGPTSession]
         let credentialStore: CredentialStoring = WebSessionCredentialStore(
             inner: syncingCredentials ?? localCredentials,
             isSignedIn: { provider in
@@ -815,6 +811,7 @@ final class AppModel: ObservableObject {
         let models = UserDefaultsSessionModelStore()
         let claudeUsage = AnthropicUsageService(web: claudeSession)
         let cursorUsage = CursorUsageService(web: cursorSession)
+        let openAIUsage = OpenAIUsageService(web: chatGPTSession)
         // The claude.ai organization belongs to this Mac's sign-in, so its choice stays here.
         let claudeOrganizations = UserDefaultsOrganizationSelectionStore()
 
@@ -824,7 +821,7 @@ final class AppModel: ObservableObject {
                 organizationStore: organizationStore,
                 claude: (claudeUsage, claudeOrganizations),
                 cursorUsage: cursorUsage,
-                credentialStore: credentialStore,
+                openAIUsage: openAIUsage,
                 models: models
             )
             return ProviderViewModel(

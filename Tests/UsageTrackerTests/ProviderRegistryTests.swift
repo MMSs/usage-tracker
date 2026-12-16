@@ -83,11 +83,23 @@ import Testing
         #expect(anthropic.apiFields.map(\.id) == ["admin-key", "api-budget"])
 
         let openai = ProviderRegistry.descriptor(for: .openai)
-        #expect(openai.subscriptionFields.map(\.id) == ["auth-json"])
+        #expect(openai.subscriptionFields.map(\.id) == ["chatgpt-sign-in"])
         #expect(openai.apiFields.map(\.id) == ["admin-key", "api-budget"])
-        #expect(openai.subscriptionFields[0].isMultiline)
-        #expect(openai.subscriptionFields[0].copyChip == "cat ~/.codex/auth.json | pbcopy")
+        #expect(!openai.subscriptionFields[0].isMultiline)
+        #expect(openai.subscriptionFields[0].copyChip == nil)
         #expect(openai.apiFields[1].copyChip == nil)
         #expect(!openai.apiFields[1].isMultiline)
+    }
+
+    @Test func openAISignsInToChatGPTOnEachMac() {
+        let descriptor = ProviderRegistry.descriptor(for: .openai)
+        let field = descriptor.subscriptionFields[0]
+
+        #expect(field.title == "ChatGPT account")
+        #expect(field.entry == .webSignIn)
+        #expect(field.helpSteps == ["If Google, Apple or Microsoft sign-in doesn't work here, sign in with your email instead."])
+        #expect(descriptor.localOnlyHalves == [.subscription])
+        #expect(!SyncChoices.everything.sharesUsage(of: RefreshTarget(provider: .openai, half: .subscription)))
+        #expect(SyncChoices.everything.sharesUsage(of: RefreshTarget(provider: .openai, half: .api)))
     }
 }

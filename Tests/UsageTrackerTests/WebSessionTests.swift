@@ -181,4 +181,58 @@ struct WebSiteTests {
     @Test func fetchScriptUsesTheSitesApiPrefix() {
         #expect(WebSession.fetchScript(apiPrefix: WebSite.chatGPT.apiPrefix).contains("\"/backend-api/\" + path"))
     }
+
+    @Test func bearerScriptKeepsTokenInsideJS() throws {
+        let script = WebSession.fetchScript(apiPrefix: WebSite.chatGPT.apiPrefix, bearer: true)
+
+        #expect(script.contains("fetch(\"/api/auth/session\""))
+        #expect(script.contains("headers[\"authorization\"] = \"Bearer \" + sessionJSON.accessToken"))
+        #expect(script.contains("headers[\"chatgpt-account-id\"] = sessionJSON.account.id"))
+        #expect(script.contains("return { status: 401, contentType: null, retryAfter: null, body: \"\" };"))
+
+        // Every object the script returns carries only these keys.
+        let returns = try Regex(#"return \{([^}]*)\}"#)
+        let allowed: Set<String> = ["status", "contentType", "retryAfter", "body", "networkError"]
+        let matches = script.matches(of: returns)
+        #expect(!matches.isEmpty)
+        for match in matches {
+            let body = String(match.output[1].substring ?? "")
+            let keys = body.matches(of: try Regex(#"(\w+)\s*:"#)).compactMap { $0.output[1].substring.map(String.init) }
+            #expect(Set(keys).isSubset(of: allowed), "returned keys: \(keys)")
+            #expect(!body.contains("accessToken"))
+            #expect(!body.contains("sessionJSON"))
+        }
+    }
+
+    @Test(arguments: [WebSite.claude, WebSite.cursor])
+    func claudeAndCursorScriptsHaveNoBearerStep(site: WebSite) {
+        #expect(!site.bearer)
+        let script = WebSession.fetchScript(apiPrefix: site.apiPrefix, bearer: site.bearer)
+
+        #expect(!script.contains("/api/auth/session"))
+        #expect(!script.contains("authorization"))
+    }
+
+    @Test func chatGPTRequestsRunTheBearerScript() async throws {
+        var scripts: [String] = []
+        let session = WebSession(
+            site: .chatGPT,
+            dataStore: .nonPersistent(),
+            loadFinished: AsyncStream { $0.yield() },
+            evaluate: { script, _ in
+                scripts.append(script)
+                return [
+                    "status": 200,
+                    "contentType": "application/json",
+                    "retryAfter": NSNull(),
+                    "body": Data("{}".utf8).base64EncodedString(),
+                ] as [String: Any]
+            },
+            isOnline: { true }
+        )
+
+        _ = try await session.send(WebRequest(path: "wham/usage", method: "GET", body: nil, accept: "application/json"))
+
+        #expect(scripts == [WebSession.fetchScript(apiPrefix: "/backend-api/", bearer: true)])
+    }
 }

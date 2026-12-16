@@ -38,6 +38,40 @@ struct SimulatedMac {
     static let openAIAuth = CredentialKey(provider: .openai, fieldID: "auth-json")
     static let anthropicKey = CredentialKey(provider: .anthropic, fieldID: "admin-key")
 
+    /// OpenAI with a pasted, shared subscription half. No subscription half
+    /// is shared in production, but the sync of one (history, session
+    /// starts, usage) stays covered through this stand-in.
+    static let sharedOpenAI: ProviderDescriptor = {
+        let openai = ProviderRegistry.descriptor(for: .openai)
+        let pasted = CredentialField(
+            id: openAIAuth.fieldID,
+            half: .subscription,
+            title: "Token",
+            isMultiline: false,
+            helpSteps: [],
+            copyChip: nil
+        )
+        return ProviderDescriptor(
+            id: openai.id,
+            displayName: openai.displayName,
+            capabilities: openai.capabilities,
+            fields: [pasted] + openai.apiFields,
+            services: openai.services,
+            shortWindowID: openai.shortWindowID,
+            longWindowID: openai.longWindowID,
+            meterNames: openai.meterNames,
+            dashboards: openai.dashboards,
+            localOnlyHalves: []
+        )
+    }()
+
+    /// The choices with OpenAI's subscription half shared, as `sharedOpenAI` is.
+    static func sharingOpenAISubscription(_ choices: SyncChoices) -> SyncChoices {
+        var choices = choices
+        choices.localOnlyHalves[.openai] = []
+        return choices
+    }
+
     init(
         _ deviceID: String,
         server: InMemorySyncServer,
@@ -53,7 +87,7 @@ struct SimulatedMac {
         sync = SyncCoordinator(
             transport: transport,
             credentials: credentials,
-            preferences: MemorySyncPreferencesStore(choices: choices, deviceID: deviceID),
+            preferences: MemorySyncPreferencesStore(choices: Self.sharingOpenAISubscription(choices), deviceID: deviceID),
             credentialKeys: [Self.openAIAuth, Self.anthropicKey],
             now: now
         )
@@ -61,7 +95,7 @@ struct SimulatedMac {
         history = MemoryUsageHistoryStore()
 
         let shared = ProviderViewModel(
-            descriptor: ProviderRegistry.descriptor(for: .openai),
+            descriptor: Self.sharedOpenAI,
             subscriptionFetcher: fetcher,
             apiFetcher: nil,
             credentialStore: credentials,
@@ -343,7 +377,7 @@ final class RecordingSyncDelegate: SyncApplying {
         await mac.sync.setSharesUsage(false, of: .openai)
 
         #expect(mac.local.values[SimulatedMac.openAIAuth] == "tok")
-        #expect(mac.sync.choices == .nothing)
+        #expect(mac.sync.choices == SimulatedMac.sharingOpenAISubscription(.nothing))
         #expect(mac.sync.status == .off)
     }
 

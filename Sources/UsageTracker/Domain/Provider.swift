@@ -194,17 +194,15 @@ enum ProviderRegistry {
         ),
         fields: [
             CredentialField(
-                id: "auth-json",
+                id: "chatgpt-sign-in",
                 half: .subscription,
-                title: "Codex auth.json",
-                isMultiline: true,
+                title: "ChatGPT account",
+                isMultiline: false,
                 helpSteps: [
-                    "In Terminal run `codex login` if you have not already, then `cat ~/.codex/auth.json | pbcopy`.",
-                    "Paste here. The app keeps it only in Keychain and never changes the file.",
-                    "If Codex later asks you to log in again, re-paste the new file.",
+                    "If Google, Apple or Microsoft sign-in doesn't work here, sign in with your email instead.",
                 ],
-                copyChip: "cat ~/.codex/auth.json | pbcopy",
-                format: .codexAuthJSON
+                copyChip: nil,
+                entry: .webSignIn
             ),
             CredentialField(
                 id: "admin-key",
@@ -237,6 +235,7 @@ enum ProviderRegistry {
         dashboards: [
             .subscription: URL(string: "https://chatgpt.com/codex/cloud/settings/usage")!,
             .api: URL(string: "https://platform.openai.com/usage")!,
-        ]
+        ],
+        localOnlyHalves: [.subscription]
     )
 }
