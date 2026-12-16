@@ -20,6 +20,7 @@ final class AppModel: ObservableObject {
     /// This Mac's web sign-ins, one instance per site. Empty in tests and previews.
     let webSessions: [Provider: WebSession]
     private let claudeUsage: AnthropicUsageFetching?
+    private let cursorUsage: DailySpendFetching?
     /// Each web sign-in as last read, for Settings; nil before the first read.
     @Published private(set) var webSignedIn: [Provider: Bool?] = [:]
     private(set) var scheduler: RefreshScheduler!
@@ -71,7 +72,8 @@ final class AppModel: ObservableObject {
         alertMonitor: AlertMonitor? = nil,
         sync: SyncCoordinator? = nil,
         webSessions: [Provider: WebSession] = [:],
-        claudeUsage: AnthropicUsageFetching? = nil
+        claudeUsage: AnthropicUsageFetching? = nil,
+        cursorUsage: DailySpendFetching? = nil
     ) {
         self.providers = providers
         self.credentialStore = credentialStore
@@ -85,6 +87,7 @@ final class AppModel: ObservableObject {
         self.sync = sync
         self.webSessions = webSessions
         self.claudeUsage = claudeUsage
+        self.cursorUsage = cursorUsage
         alertsEnabled = alertMonitor?.isEnabled ?? true
         alertKinds = Set(AlertKind.allCases.filter { alertMonitor?.isEnabled($0) ?? $0.defaultEnabled })
         globalAppearance = appearanceStore.appearance()
@@ -159,7 +162,10 @@ final class AppModel: ObservableObject {
             if let claudeUsage {
                 await Self.claudeSignInChanged(usage: claudeUsage, provider: provider)
             }
-        case .cursor, .openai:
+        case .cursor:
+            cursorUsage?.forgetIdentity()
+            await provider.credentialsChanged(half: .subscription)
+        case .openai:
             await provider.credentialsChanged(half: .subscription)
         }
     }
@@ -848,7 +854,8 @@ final class AppModel: ObservableObject {
             alertMonitor: AlertMonitor(notifier: SystemUsageNotifier(), store: UserDefaultsAlertStateStore()),
             sync: sync,
             webSessions: webSessions,
-            claudeUsage: claudeUsage
+            claudeUsage: claudeUsage,
+            cursorUsage: cursorUsage
         )
     }
 }

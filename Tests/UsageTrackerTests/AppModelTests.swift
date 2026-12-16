@@ -692,7 +692,7 @@ import Testing
     }
 
     @Test func disablingEveryConfiguredProviderLeavesTheMenuBarEmpty() {
-        credentials.values[CredentialKey(provider: .cursor, fieldID: "cursor-sign-in")] = "secret"
+        credentials.values[CredentialKey(provider: .cursor, fieldID: "cursor-sign-in")] = WebSessionCredentialStore.signedInValue
         let model = makeModel()
 
         model.setSettings(ProviderSettings(isEnabled: false), for: .cursor)
@@ -728,7 +728,7 @@ import Testing
     }
 
     @Test func aConfiguredProviderReplacesTheSetUpItemEvenWhenSwitchedOff() {
-        credentials.values[CredentialKey(provider: .cursor, fieldID: "cursor-sign-in")] = "secret"
+        credentials.values[CredentialKey(provider: .cursor, fieldID: "cursor-sign-in")] = WebSessionCredentialStore.signedInValue
         let model = makeModel()
 
         #expect(!model.showsSetUpItem)

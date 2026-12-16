@@ -171,4 +171,31 @@ struct HTTPResponseHandlerTests {
             try HTTPResponseHandler.decode([String].self, from: Data("{}".utf8))
         }
     }
+
+    @Test func urlSessionClientUsesAnEphemeralSessionWithoutAutomaticCookieHandling() {
+        let configuration = URLSessionHTTPClient().configuration
+
+        #expect(configuration.identifier == nil)
+        #expect(configuration.httpCookieStorage == nil)
+        #expect(configuration.httpShouldSetCookies == false)
+        #expect(configuration.httpCookieAcceptPolicy == .never)
+    }
+
+    /// Every refresh repeats the same URL (the API month's bounds change
+    /// once a month), so a cached response would pass for a fresh one.
+    @Test func urlSessionClientNeverAnswersFromACache() {
+        let configuration = URLSessionHTTPClient().configuration
+
+        #expect(configuration.urlCache == nil)
+        #expect(configuration.requestCachePolicy == .reloadIgnoringLocalCacheData)
+    }
+
+    /// The default resource timeout is seven days: a trickling response
+    /// would hold its provider's refresh cycle, and its other half, that long.
+    @Test func urlSessionClientGivesUpWellWithinARefreshInterval() {
+        let configuration = URLSessionHTTPClient().configuration
+
+        #expect(configuration.timeoutIntervalForRequest == 30)
+        #expect(configuration.timeoutIntervalForResource == 60)
+    }
 }

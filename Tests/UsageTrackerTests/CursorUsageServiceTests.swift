@@ -121,6 +121,25 @@ struct CursorUsageServiceTests {
         CursorUsageService(web: FakeWebRequester(routes: ["usage-summary": response]))
     }
 
+    @Test func forgettingTheIdentityResolvesItAgain() async throws {
+        let client = FakeWebRequester(routes: [
+            "get-user-organizations": .ok(json: "{}"),
+            "get-daily-spend-by-category": .ok(json: "{}"),
+        ])
+        let service = CursorUsageService(web: client)
+        let start = Date(timeIntervalSince1970: 1_792_368_000)
+        let end = start.addingTimeInterval(30 * 86400)
+
+        _ = try await service.fetchDailySpend(periodStart: start, periodEnd: end)
+        _ = try await service.fetchDailySpend(periodStart: start, periodEnd: end)
+        #expect(count(client, suffix: "get-user-organizations") == 1)
+
+        service.forgetIdentity()
+        _ = try await service.fetchDailySpend(periodStart: start, periodEnd: end)
+
+        #expect(count(client, suffix: "get-user-organizations") == 2)
+    }
+
     @Test func htmlForbiddenIsAChallengeNotExpiry() async {
         let service = usageService(.status(403, headers: ["Content-Type": "text/html; charset=utf-8"]))
 
@@ -145,32 +164,5 @@ struct CursorUsageServiceTests {
         await #expect(throws: FetchError.offline) {
             try await service.fetchUsage()
         }
-    }
-
-    @Test func urlSessionClientUsesAnEphemeralSessionWithoutAutomaticCookieHandling() {
-        let configuration = URLSessionHTTPClient().configuration
-
-        #expect(configuration.identifier == nil)
-        #expect(configuration.httpCookieStorage == nil)
-        #expect(configuration.httpShouldSetCookies == false)
-        #expect(configuration.httpCookieAcceptPolicy == .never)
-    }
-
-    /// Every refresh repeats the same URL (the API month's bounds change
-    /// once a month), so a cached response would pass for a fresh one.
-    @Test func urlSessionClientNeverAnswersFromACache() {
-        let configuration = URLSessionHTTPClient().configuration
-
-        #expect(configuration.urlCache == nil)
-        #expect(configuration.requestCachePolicy == .reloadIgnoringLocalCacheData)
-    }
-
-    /// The default resource timeout is seven days: a trickling response
-    /// would hold its provider's refresh cycle, and its other half, that long.
-    @Test func urlSessionClientGivesUpWellWithinARefreshInterval() {
-        let configuration = URLSessionHTTPClient().configuration
-
-        #expect(configuration.timeoutIntervalForRequest == 30)
-        #expect(configuration.timeoutIntervalForResource == 60)
     }
 }

@@ -26,6 +26,8 @@ struct CursorReportServiceTests {
         func membershipStart() async throws -> Date? {
             nil
         }
+
+        func forgetIdentity() {}
     }
 
     private func service(dailyError: any Error) -> CursorReportService {

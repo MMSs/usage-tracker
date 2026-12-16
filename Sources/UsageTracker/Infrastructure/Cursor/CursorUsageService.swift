@@ -10,6 +10,8 @@ protocol DailySpendFetching {
     func fetchDailySpend(periodStart: Date, periodEnd: Date) async throws -> DailySpendResponse
     /// When the user joined the team; nothing earlier can have data.
     func membershipStart() async throws -> Date?
+    /// Forgets the team and user, for a sign-out or an account change.
+    func forgetIdentity()
 }
 
 /// Reads cursor.com through the signed-in web session, which carries the
@@ -29,6 +31,10 @@ final class CursorUsageService: UsageFetching, DailySpendFetching {
         let data = try await send(WebRequest(path: "usage-summary", method: "GET", body: nil, accept: "application/json"))
 
         return try HTTPResponseHandler.decode(CursorUsageResponse.self, from: data, dates: .iso8601)
+    }
+
+    func forgetIdentity() {
+        identity = nil
     }
 
     func membershipStart() async throws -> Date? {

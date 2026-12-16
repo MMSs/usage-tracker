@@ -44,7 +44,7 @@ func makeReport(_ percent: Double = 10) -> ProviderReport {
     }
 
     @Test func successStoresReportAndCache() async {
-        store.values[key] = "tok"
+        store.values[key] = WebSessionCredentialStore.signedInValue
         let model = makeModel()
         await model.refresh(manual: true)
         #expect(model.status == .ready)
@@ -52,7 +52,7 @@ func makeReport(_ percent: Double = 10) -> ProviderReport {
         #expect(!model.isStale)
         #expect(model.lastSuccess == now)
         #expect(cache.cached(provider: .cursor, half: .subscription) == CachedReport(report: makeReport(), fetchedAt: now))
-        #expect(fetcher.lastCredentials == ["cursor-sign-in": "tok"])
+        #expect(fetcher.lastCredentials == ["cursor-sign-in": WebSessionCredentialStore.signedInValue])
     }
 
     @Test func blankCredentialIsUnconfigured() async {
@@ -64,7 +64,7 @@ func makeReport(_ percent: Double = 10) -> ProviderReport {
     }
 
     @Test func unauthorizedBlocksScheduledRefreshes() async {
-        store.values[key] = "tok"
+        store.values[key] = WebSessionCredentialStore.signedInValue
         fetcher.result = .failure(.unauthorized)
         let model = makeModel()
         await model.refresh(manual: false)
@@ -80,7 +80,7 @@ func makeReport(_ percent: Double = 10) -> ProviderReport {
     }
 
     @Test func successfulManualRetryClearsTheBlock() async {
-        store.values[key] = "tok"
+        store.values[key] = WebSessionCredentialStore.signedInValue
         fetcher.result = .failure(.unauthorized)
         let model = makeModel()
         await model.refresh(manual: true)
@@ -96,7 +96,7 @@ func makeReport(_ percent: Double = 10) -> ProviderReport {
     }
 
     @Test func errorKeepsLastReport() async {
-        store.values[key] = "tok"
+        store.values[key] = WebSessionCredentialStore.signedInValue
         let model = makeModel()
         await model.refresh(manual: true)
         fetcher.result = .failure(.transport)
@@ -108,7 +108,7 @@ func makeReport(_ percent: Double = 10) -> ProviderReport {
     }
 
     @Test func cancelledFetchLeavesStateUnchanged() async {
-        store.values[key] = "tok"
+        store.values[key] = WebSessionCredentialStore.signedInValue
         let model = makeModel()
         await model.refresh(manual: true)
         fetcher.thrownError = CancellationError()
@@ -120,7 +120,7 @@ func makeReport(_ percent: Double = 10) -> ProviderReport {
     }
 
     @Test func challengeIsAnErrorAndKeepsReport() async {
-        store.values[key] = "tok"
+        store.values[key] = WebSessionCredentialStore.signedInValue
         let model = makeModel()
         await model.refresh(manual: true)
         fetcher.result = .failure(.challenge)
@@ -130,7 +130,7 @@ func makeReport(_ percent: Double = 10) -> ProviderReport {
     }
 
     @Test func cachedReportLoadsStaleOnInit() {
-        store.values[key] = "tok"
+        store.values[key] = WebSessionCredentialStore.signedInValue
         let fetchedAt = now.addingTimeInterval(-60)
         cache.store(CachedReport(report: makeReport(42), fetchedAt: fetchedAt), provider: .cursor, half: .subscription)
         let model = makeModel()
@@ -141,7 +141,7 @@ func makeReport(_ percent: Double = 10) -> ProviderReport {
     }
 
     @Test func credentialWithoutCacheStartsLoading() {
-        store.values[key] = "tok"
+        store.values[key] = WebSessionCredentialStore.signedInValue
         let model = makeModel()
         #expect(model.status == .loading)
         #expect(model.report == nil)
@@ -164,7 +164,7 @@ func makeReport(_ percent: Double = 10) -> ProviderReport {
     }
 
     @Test func cachedReportStaysVisibleWhileRefreshing() async {
-        store.values[key] = "tok"
+        store.values[key] = WebSessionCredentialStore.signedInValue
         cache.store(CachedReport(report: makeReport(42), fetchedAt: now), provider: .cursor, half: .subscription)
         let gate = SuspendedGate()
         fetcher.gate = gate
@@ -180,7 +180,7 @@ func makeReport(_ percent: Double = 10) -> ProviderReport {
     }
 
     @Test func aHalfWithAReportIsRefreshingWhileAScheduledFetchRuns() async {
-        store.values[key] = "tok"
+        store.values[key] = WebSessionCredentialStore.signedInValue
         let model = makeModel()
         await model.refresh(manual: true)
         #expect(!model.isRefreshing)
@@ -196,7 +196,7 @@ func makeReport(_ percent: Double = 10) -> ProviderReport {
     }
 
     @Test func aThrownFetchEndsNotRefreshing() async {
-        store.values[key] = "tok"
+        store.values[key] = WebSessionCredentialStore.signedInValue
         fetcher.result = .failure(.transport)
         let model = makeModel()
 
@@ -207,7 +207,7 @@ func makeReport(_ percent: Double = 10) -> ProviderReport {
     }
 
     @Test func aSupersededFetchEndsNotRefreshing() async {
-        store.values[key] = "tok"
+        store.values[key] = WebSessionCredentialStore.signedInValue
         let first = SuspendedGate()
         let second = SuspendedGate()
         fetcher.script = [(first, .success(makeReport(1))), (second, .success(makeReport(2)))]
@@ -228,7 +228,7 @@ func makeReport(_ percent: Double = 10) -> ProviderReport {
     }
 
     @Test func throwingStoreIsAnErrorNotUnconfigured() async {
-        store.values[key] = "tok"
+        store.values[key] = WebSessionCredentialStore.signedInValue
         let model = makeModel()
         await model.refresh(manual: true)
         store.readError = FetchError.transport
@@ -241,7 +241,7 @@ func makeReport(_ percent: Double = 10) -> ProviderReport {
     }
 
     @Test func credentialRemovedMidFlightDiscardsResponse() async {
-        store.values[key] = "tok"
+        store.values[key] = WebSessionCredentialStore.signedInValue
         let gate = SuspendedGate()
         fetcher.gate = gate
         let model = makeModel()
@@ -261,7 +261,7 @@ func makeReport(_ percent: Double = 10) -> ProviderReport {
     }
 
     @Test func removingCredentialClearsReportAndCache() async {
-        store.values[key] = "tok"
+        store.values[key] = WebSessionCredentialStore.signedInValue
         let model = makeModel()
         await model.refresh(manual: true)
         store.values[key] = nil
@@ -273,7 +273,7 @@ func makeReport(_ percent: Double = 10) -> ProviderReport {
     }
 
     @Test func aSuccessfulRefreshRecordsHistory() async throws {
-        store.values[key] = "tok"
+        store.values[key] = WebSessionCredentialStore.signedInValue
         let model = makeModel()
         await model.refresh(manual: true)
 
@@ -286,7 +286,7 @@ func makeReport(_ percent: Double = 10) -> ProviderReport {
 
     @Test func aFailedRefreshOrACachedReportRecordsNothing() async {
         cache.store(CachedReport(report: makeReport(), fetchedAt: now), provider: .cursor, half: .subscription)
-        store.values[key] = "tok"
+        store.values[key] = WebSessionCredentialStore.signedInValue
         fetcher.result = .failure(.transport)
         let model = makeModel()
         #expect(model.report == makeReport())
@@ -297,7 +297,7 @@ func makeReport(_ percent: Double = 10) -> ProviderReport {
     }
 
     @Test func removingTheCredentialClearsHistory() async {
-        store.values[key] = "tok"
+        store.values[key] = WebSessionCredentialStore.signedInValue
         let model = makeModel()
         await model.refresh(manual: true)
         #expect(history.clearCount == 0)
@@ -319,18 +319,18 @@ func makeReport(_ percent: Double = 10) -> ProviderReport {
         await model.refresh(manual: true)
         #expect(model.status == .expired)
 
-        store.values[key] = "new"
+        store.values[key] = WebSessionCredentialStore.signedInValue
         fetcher.result = .success(makeReport())
         await model.credentialsChanged()
         #expect(model.status == .ready)
         #expect(!model.scheduledRetriesBlocked)
-        #expect(fetcher.lastCredentials == ["cursor-sign-in": "new"])
+        #expect(fetcher.lastCredentials == ["cursor-sign-in": WebSessionCredentialStore.signedInValue])
         #expect(fetcher.callCount == 2)
     }
 
     @Test(arguments: [FetchError.transport, .offline, .httpStatus(503), .rateLimited(until: nil)])
     func aFailureReplacingExpiredRetriesOnSchedule(error: FetchError) async {
-        store.values[key] = "tok"
+        store.values[key] = WebSessionCredentialStore.signedInValue
         fetcher.result = .failure(.unauthorized)
         let model = makeModel()
         await model.refresh(manual: false)
@@ -349,7 +349,7 @@ func makeReport(_ percent: Double = 10) -> ProviderReport {
     }
 
     @Test func expiredAgainAfterAFailureBlocksScheduledRefreshesAgain() async {
-        store.values[key] = "tok"
+        store.values[key] = WebSessionCredentialStore.signedInValue
         fetcher.result = .failure(.unauthorized)
         let model = makeModel()
         await model.refresh(manual: false)
@@ -375,7 +375,7 @@ func makeReport(_ percent: Double = 10) -> ProviderReport {
         #expect(model.rateLimitedUntil == until)
 
         // The new key has not been limited: its scheduled refreshes must run.
-        store.values[key] = "new"
+        store.values[key] = WebSessionCredentialStore.signedInValue
         fetcher.result = .failure(.transport)
         await model.credentialsChanged()
         #expect(model.rateLimitedUntil == nil)
@@ -443,7 +443,7 @@ func makeReport(_ percent: Double = 10) -> ProviderReport {
     }
 
     @Test func failureRecordsTheCauseAndTime() async {
-        store.values[key] = "tok"
+        store.values[key] = WebSessionCredentialStore.signedInValue
         fetcher.result = .failure(.httpStatus(500))
         let model = makeModel()
         await model.refresh(manual: true)
@@ -452,7 +452,7 @@ func makeReport(_ percent: Double = 10) -> ProviderReport {
     }
 
     @Test func expiredRecordsUnauthorized() async {
-        store.values[key] = "tok"
+        store.values[key] = WebSessionCredentialStore.signedInValue
         fetcher.result = .failure(.unauthorized)
         let model = makeModel()
         await model.refresh(manual: false)
@@ -462,7 +462,7 @@ func makeReport(_ percent: Double = 10) -> ProviderReport {
 
     @Test func unexpectedErrorIsRecorded() async {
         struct Odd: Error {}
-        store.values[key] = "tok"
+        store.values[key] = WebSessionCredentialStore.signedInValue
         fetcher.thrownError = Odd()
         let model = makeModel()
         await model.refresh(manual: true)
@@ -471,7 +471,7 @@ func makeReport(_ percent: Double = 10) -> ProviderReport {
     }
 
     @Test func successClearsTheFailure() async {
-        store.values[key] = "tok"
+        store.values[key] = WebSessionCredentialStore.signedInValue
         fetcher.result = .failure(.transport)
         let model = makeModel()
         await model.refresh(manual: true)
@@ -486,7 +486,7 @@ func makeReport(_ percent: Double = 10) -> ProviderReport {
     @Test func rateLimitedKeepsTheReportAndSkipsScheduledRefreshesUntilRetryAfter() async {
         final class Clock { var now = Date(timeIntervalSince1970: 1_000_000) }
         let clock = Clock()
-        store.values[key] = "tok"
+        store.values[key] = WebSessionCredentialStore.signedInValue
         let model = HalfViewModel(
             provider: .cursor, half: .subscription,
             fields: ProviderRegistry.descriptor(for: .cursor).subscriptionFields,
@@ -523,7 +523,7 @@ func makeReport(_ percent: Double = 10) -> ProviderReport {
     @Test func rateLimitedWaitOutlastsAnotherFailureAndANewer429ReplacesIt() async {
         final class Clock { var now = Date(timeIntervalSince1970: 1_000_000) }
         let clock = Clock()
-        store.values[key] = "tok"
+        store.values[key] = WebSessionCredentialStore.signedInValue
         let model = HalfViewModel(
             provider: .cursor, half: .subscription,
             fields: ProviderRegistry.descriptor(for: .cursor).subscriptionFields,
@@ -558,7 +558,7 @@ func makeReport(_ percent: Double = 10) -> ProviderReport {
     }
 
     @Test func rateLimitedWithoutRetryAfterKeepsTheSchedule() async {
-        store.values[key] = "tok"
+        store.values[key] = WebSessionCredentialStore.signedInValue
         fetcher.result = .failure(.rateLimited(until: nil))
         let model = makeModel()
         await model.refresh(manual: false)
@@ -568,7 +568,7 @@ func makeReport(_ percent: Double = 10) -> ProviderReport {
     }
 
     @Test func keychainFailureAtInitIsRecorded() {
-        store.values[key] = "tok"
+        store.values[key] = WebSessionCredentialStore.signedInValue
         store.readError = FetchError.transport
         let model = makeModel()
         #expect(model.status == .error)
@@ -576,7 +576,7 @@ func makeReport(_ percent: Double = 10) -> ProviderReport {
     }
 
     @Test func keychainFailureOnRefreshIsRecorded() async {
-        store.values[key] = "tok"
+        store.values[key] = WebSessionCredentialStore.signedInValue
         let model = makeModel()
         await model.refresh(manual: true)
         store.readError = FetchError.transport
@@ -587,7 +587,7 @@ func makeReport(_ percent: Double = 10) -> ProviderReport {
     }
 
     @Test func removingTheCredentialClearsTheFailure() async {
-        store.values[key] = "tok"
+        store.values[key] = WebSessionCredentialStore.signedInValue
         fetcher.result = .failure(.transport)
         let model = makeModel()
         await model.refresh(manual: true)
@@ -600,7 +600,7 @@ func makeReport(_ percent: Double = 10) -> ProviderReport {
     /// A refresh cancelled by sleep or going offline used to leave a half
     /// with no report on "Loading…", hiding the error it had before.
     @Test func cancelledRetryKeepsThePreviousErrorVisible() async {
-        store.values[key] = "tok"
+        store.values[key] = WebSessionCredentialStore.signedInValue
         fetcher.result = .failure(.challenge)
         let model = makeModel()
         await model.refresh(manual: false)
@@ -634,7 +634,7 @@ func makeReport(_ percent: Double = 10) -> ProviderReport {
         earlier: FetchError,
         expected: HalfStatus
     ) async {
-        store.values[key] = "tok"
+        store.values[key] = WebSessionCredentialStore.signedInValue
         fetcher.result = .failure(earlier)
         let model = makeModel()
         await model.refresh(manual: true)
@@ -663,7 +663,7 @@ func makeReport(_ percent: Double = 10) -> ProviderReport {
     }
 
     @Test func cancelledRetryKeepsExpiredVisible() async {
-        store.values[key] = "tok"
+        store.values[key] = WebSessionCredentialStore.signedInValue
         fetcher.result = .failure(.unauthorized)
         let model = makeModel()
         await model.refresh(manual: true)
@@ -909,7 +909,7 @@ final class StubOrganizationScopedFetcher: ReportFetching, OrganizationScopedFet
     }
 
     @Test func aFetcherWithoutOrganizationsHasNone() async {
-        store.values[CredentialKey(provider: .cursor, fieldID: "cursor-sign-in")] = "tok"
+        store.values[CredentialKey(provider: .cursor, fieldID: "cursor-sign-in")] = WebSessionCredentialStore.signedInValue
         let model = HalfViewModel(
             provider: .cursor, half: .subscription,
             fields: ProviderRegistry.descriptor(for: .cursor).subscriptionFields,
@@ -1073,7 +1073,7 @@ final class StubOrganizationScopedFetcher: ReportFetching, OrganizationScopedFet
 
     private func makeModel() -> HalfViewModel {
         let now = now
-        store.values[CredentialKey(provider: .cursor, fieldID: "cursor-sign-in")] = "tok"
+        store.values[CredentialKey(provider: .cursor, fieldID: "cursor-sign-in")] = WebSessionCredentialStore.signedInValue
         return HalfViewModel(
             provider: .cursor, half: .subscription, fields: ProviderRegistry.descriptor(for: .cursor).subscriptionFields,
             fetcher: fetcher, credentialStore: store, cache: cache, history: history, now: { now }
