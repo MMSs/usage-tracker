@@ -23,14 +23,17 @@ final class ClaudeWebSession: ClaudeWebRequesting {
     private var cookieObserver: CookieObserver?
     private var loadSignal: AsyncStream<Void>.Continuation?
     private var isLoaded = false
-    private var loadWaiters: [CheckedContinuation<Void, Never>] = []
+    private var loadFailed = false
+    private var currentNavigation: WKNavigation?
+    private var loadWaiters: [UUID: CheckedContinuation<LoadOutcome, Never>] = [:]
+    private let loadTimeout: Duration
     private var loadTask: Task<Void, Never>?
 
     private(set) var isSignedIn = false
     var onSignInChange: ((Bool) -> Void)?
 
     convenience init(dataStore: WKWebsiteDataStore = .default()) {
-        self.init(dataStore: dataStore, loadFinished: nil, evaluate: nil, isOnline: nil)
+        self.init(dataStore: dataStore, loadFinished: nil, evaluate: nil, isOnline: nil, loadTimeout: .seconds(30))
     }
 
     /// `loadFinished` and `evaluate` stand in for the hidden web view in
@@ -39,9 +42,11 @@ final class ClaudeWebSession: ClaudeWebRequesting {
         dataStore: WKWebsiteDataStore,
         loadFinished: AsyncStream<Void>?,
         evaluate: Evaluate?,
-        isOnline: (@MainActor () -> Bool)?
+        isOnline: (@MainActor () -> Bool)?,
+        loadTimeout: Duration = .seconds(30)
     ) {
         self.dataStore = dataStore
+        self.loadTimeout = loadTimeout
         evaluateOverride = evaluate
 
         isOnlineOverride = isOnline
@@ -88,8 +93,7 @@ final class ClaudeWebSession: ClaudeWebRequesting {
         if evaluateOverride == nil {
             reloadIfOffClaude(hiddenWebView())
         }
-        await waitForLoad()
-        try Task.checkCancellation()
+        try await waitForLoad()
 
         let arguments: [String: Any] = [
             "path": request.path,
@@ -178,28 +182,86 @@ final class ClaudeWebSession: ClaudeWebRequesting {
 
     // MARK: Loading
 
-    private func waitForLoad() async {
+    private enum LoadOutcome {
+        case loaded, timedOut, cancelled
+    }
+
+    /// Waits for the page, but not forever: a page stuck on, say, a challenge
+    /// fails the request as `.transport` after `loadTimeout`.
+    private func waitForLoad() async throws {
         guard !isLoaded else {
             return
         }
-        await withCheckedContinuation { loadWaiters.append($0) }
+        let id = UUID()
+        let timeout = loadTimeout
+        let timer = Task { [weak self] in
+            try? await Task.sleep(for: timeout)
+            self?.resumeWaiter(id, with: .timedOut)
+        }
+        defer { timer.cancel() }
+
+        let outcome = await withTaskCancellationHandler {
+            await withCheckedContinuation { (continuation: CheckedContinuation<LoadOutcome, Never>) in
+                if Task.isCancelled {
+                    continuation.resume(returning: .cancelled)
+                } else {
+                    loadWaiters[id] = continuation
+                }
+            }
+        } onCancel: {
+            Task { @MainActor [weak self] in self?.resumeWaiter(id, with: LoadOutcome.cancelled) }
+        }
+
+        switch outcome {
+        case .loaded:
+            try Task.checkCancellation()
+        case .timedOut:
+            throw FetchError.transport
+        case .cancelled:
+            throw CancellationError()
+        }
+    }
+
+    private func resumeWaiter(_ id: UUID, with outcome: LoadOutcome) {
+        loadWaiters.removeValue(forKey: id)?.resume(returning: outcome)
     }
 
     private func markLoaded() {
         isLoaded = true
         let waiters = loadWaiters
-        loadWaiters = []
-        waiters.forEach { $0.resume() }
+        loadWaiters = [:]
+        waiters.values.forEach { $0.resume(returning: .loaded) }
     }
 
     /// A first load that failed (say, at login before the network is up) or
     /// a crashed web content process leaves no claude.ai page to fetch from.
+    /// WebKit may still report the claude.ai URL after a failed load, so a
+    /// failure reloads too.
     private func reloadIfOffClaude(_ view: WKWebView) {
-        guard isLoaded, view.url.map({ Self.isClaudeDomain($0.host() ?? "") }) != true else {
+        let onClaude = view.url.map { Self.isClaudeDomain($0.host() ?? "") } == true
+        guard isLoaded, loadFailed || !onClaude else {
             return
         }
+        loadHome(in: view)
+    }
+
+    private func loadHome(in view: WKWebView) {
         isLoaded = false
-        view.load(URLRequest(url: Self.home))
+        loadFailed = false
+        currentNavigation = view.load(URLRequest(url: Self.home))
+    }
+
+    /// Only the latest navigation counts: one that `loadHome` replaced is
+    /// cancelled, and its failure must not mark the new page loaded.
+    private func navigationEnded(_ navigation: WKNavigation?, error: (any Error)?) {
+        guard let navigation, navigation === currentNavigation else {
+            return
+        }
+        if let error, (error as NSError).domain == NSURLErrorDomain, (error as NSError).code == NSURLErrorCancelled {
+            return
+        }
+        loadFailed = error != nil
+        loadSignal?.yield()
     }
 
     private func hiddenWebView() -> WKWebView {
@@ -208,16 +270,16 @@ final class ClaudeWebSession: ClaudeWebRequesting {
         }
         let view = WKWebView(frame: .zero, configuration: makeConfiguration())
         let delegate = NavigationDelegate(
-            onFinish: { [weak self] in self?.loadSignal?.yield() },
+            onEnd: { [weak self] navigation, error in self?.navigationEnded(navigation, error: error) },
             onTerminate: { [weak self] in
-                self?.isLoaded = false
-                self?.hiddenView?.load(URLRequest(url: Self.home))
+                guard let self, let hiddenView = self.hiddenView else { return }
+                self.loadHome(in: hiddenView)
             }
         )
         navigationDelegate = delegate
         view.navigationDelegate = delegate
         hiddenView = view
-        view.load(URLRequest(url: Self.home))
+        loadHome(in: view)
         return view
     }
 
@@ -244,8 +306,7 @@ final class ClaudeWebSession: ClaudeWebRequesting {
         await dataStore.removeData(ofTypes: types, for: claude)
         refreshSignIn()
         if let hiddenView {
-            isLoaded = false
-            hiddenView.load(URLRequest(url: Self.home))
+            loadHome(in: hiddenView)
         }
     }
 
@@ -276,11 +337,14 @@ final class ClaudeWebSession: ClaudeWebRequesting {
 }
 
 private final class NavigationDelegate: NSObject, WKNavigationDelegate {
-    private let onFinish: @MainActor () -> Void
+    private let onEnd: @MainActor (WKNavigation?, (any Error)?) -> Void
     private let onTerminate: @MainActor () -> Void
 
-    init(onFinish: @escaping @MainActor () -> Void, onTerminate: @escaping @MainActor () -> Void) {
-        self.onFinish = onFinish
+    init(
+        onEnd: @escaping @MainActor (WKNavigation?, (any Error)?) -> Void,
+        onTerminate: @escaping @MainActor () -> Void
+    ) {
+        self.onEnd = onEnd
         self.onTerminate = onTerminate
     }
 
@@ -289,18 +353,18 @@ private final class NavigationDelegate: NSObject, WKNavigationDelegate {
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        MainActor.assumeIsolated { onFinish() }
+        MainActor.assumeIsolated { onEnd(navigation, nil) }
     }
 
     // A failed load still releases waiting requests; their fetch then fails
     // and maps to .offline or .transport instead of hanging, and the next
     // request reloads the page.
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: any Error) {
-        MainActor.assumeIsolated { onFinish() }
+        MainActor.assumeIsolated { onEnd(navigation, error) }
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: any Error) {
-        MainActor.assumeIsolated { onFinish() }
+        MainActor.assumeIsolated { onEnd(navigation, error) }
     }
 }
 

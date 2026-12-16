@@ -79,6 +79,40 @@ struct ClaudeWebSessionTests {
         #expect(response.contentType == nil)
     }
 
+    @Test func stalledLoadTimesOutAsTransport() async {
+        let session = Self.neverLoadingSession(timeout: .milliseconds(50))
+        await #expect(throws: FetchError.transport) {
+            try await session.send(ClaudeWebRequest(path: "x", method: "GET", body: nil, accept: "*/*"))
+        }
+    }
+
+    @Test func cancellingAWaitingRequestThrowsCancellation() async {
+        let session = Self.neverLoadingSession(timeout: .seconds(60))
+        let task = Task {
+            try await session.send(ClaudeWebRequest(path: "x", method: "GET", body: nil, accept: "*/*"))
+        }
+        for _ in 0..<5 { await Task.yield() }
+        task.cancel()
+
+        await #expect(throws: CancellationError.self) {
+            try await task.value
+        }
+    }
+
+    private static func neverLoadingSession(timeout: Duration) -> ClaudeWebSession {
+        let (loadFinished, _) = AsyncStream<Void>.makeStream()
+        return ClaudeWebSession(
+            dataStore: .nonPersistent(),
+            loadFinished: loadFinished,
+            evaluate: { _, _ in
+                Issue.record("evaluated before the page loaded")
+                return nil
+            },
+            isOnline: { true },
+            loadTimeout: timeout
+        )
+    }
+
     private static func failingSession(isOnline: Bool) -> ClaudeWebSession {
         let (loadFinished, finishLoad) = AsyncStream<Void>.makeStream()
         finishLoad.yield()
