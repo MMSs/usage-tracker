@@ -52,27 +52,24 @@ then Set up to open Settings, or open the app a second time from Applications
 or Spotlight while it is running. Once a provider is configured it gets its own menu bar item;
 unconfigured providers show nothing.
 
-Paste the value of the `WorkosCursorSessionToken` cookie into the field. The
-help button beside the field explains where to find it in your browser. The
-value saves shortly after you stop typing, and only to the login Keychain.
-Afterwards the field shows the first and last few characters of the saved
-value so you can tell which one is in use; paste over it to replace it.
+Click Sign in on the Cursor account row to sign in to cursor.com in a window
+inside the app. If Google or GitHub sign-in doesn't work there, use your email
+instead. Each Mac signs in on its own: nothing is stored in Keychain or synced.
+Sign out from the same row.
 
 ## Setting up Anthropic
 
-The Anthropic tab takes two independent credentials. Each one switches on its
-own half, and each half has its own Enabled switch on the tab.
+The Anthropic tab has two independent halves. Each one switches on its own
+half, and each half has its own Enabled switch on the tab.
 
-- Session key: the value of the `sessionKey` cookie from claude.ai (it starts
-  with `sk-ant-sid01-`). It shows your subscription meters: the 5-hour
-  Session and the Weekly window, plus the per-model weekly rows, each with its
-  reset time. In the menu bar they appear as `S` and `W`. Sign in to
-  [claude.ai](https://claude.ai) in Chrome, press Option-Command-I, open
-  Application, Cookies, claude.ai, and copy the value. Signing out of claude.ai
-  in that browser invalidates the key. When the key belongs to more than one
-  organization, an Organization picker appears under it; plan usage is not
-  fetched until you choose one. Removing or replacing the key forgets the
-  choice.
+- Claude account: click Sign in to sign in to claude.ai in a window inside the
+  app. If Google sign-in doesn't work there, use your email instead. Each Mac
+  signs in on its own: nothing is stored in Keychain or synced. It shows your
+  subscription meters: the 5-hour Session and the Weekly window, plus the
+  per-model weekly rows, each with its reset time. In the menu bar they appear
+  as `S` and `W`. When the account belongs to more than one organization, an
+  Organization picker appears under it; plan usage is not fetched until you
+  choose one. Signing out forgets the choice.
 - Admin key: an `sk-ant-admin...` key from
   [console.anthropic.com](https://console.anthropic.com/settings/admin-keys)
   (Settings, Admin keys). It shows API spend and a daily cost chart, with an
@@ -81,8 +78,8 @@ own half, and each half has its own Enabled switch on the tab.
   models.
 
 Without an Admin key, or with API usage switched off, only the subscription
-meters appear. Both values save shortly after you stop typing, and only to the
-login Keychain.
+meters appear. The Admin key saves shortly after you stop typing, and only to
+the login Keychain.
 
 ## Setting up OpenAI
 
@@ -322,16 +319,17 @@ under the MIT License. Its full license text ships inside the app at
 2. In **System Settings > General > Login Items & Extensions**, remove Usage
    Tracker from the login items list.
 3. Delete `/Applications/Usage Tracker.app`.
-4. Delete the stored credentials from the login Keychain:
+4. Sign out of Cursor and Claude in Settings, then delete the stored
+   credentials from the login Keychain:
 
 ```zsh
 security delete-generic-password \
   -s "com.mohabsam.usage-tracker" \
-  -a "cursor-session-token"
+  -a "anthropic-admin-key"
 ```
 
-Repeat with `-a "anthropic-session-key"` and `-a "anthropic-admin-key"` for the
-Anthropic credentials, and with `-a "openai-auth-json"` and
+Cursor and Claude sign-ins keep nothing in Keychain; signing out of each
+removes its cookies. Repeat with `-a "openai-auth-json"` and
 `-a "openai-admin-key"` for the OpenAI ones.
 
 Builds before the rename used the identifier `com.mohab.usage-tracker`. The
