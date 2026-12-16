@@ -83,6 +83,13 @@ struct ProviderDescriptor: Identifiable, Sendable {
     var localOnlyHalves: Set<Half> = []
 
     var subscriptionFields: [CredentialField] { fields.filter { $0.half == .subscription } }
+
+    /// The halves the provider has that may go through iCloud.
+    var shareableHalves: [Half] {
+        [capabilities.hasSubscription ? Half.subscription : nil, capabilities.hasAPISpend ? .api : nil]
+            .compactMap { $0 }
+            .filter { !localOnlyHalves.contains($0) }
+    }
     var apiFields: [CredentialField] { fields.filter { $0.half == .api } }
 
     /// The half's service; the provider's name when none is listed.

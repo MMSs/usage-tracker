@@ -506,14 +506,23 @@ import Testing
         #expect(!done(nil))
     }
 
-    @Test func anthropicSyncCopyKeepsThePlanOnEachMac() {
-        let shared = ProviderSyncRows.footer(shares: true, reason: nil, provider: .anthropic)
-        let cursor = ProviderSyncRows.footer(shares: true, reason: nil, provider: .cursor)
-        let general = SyncSection.footer(choices: SyncChoices(sharedProviders: [.anthropic]), status: .upToDate(.now), reason: nil)
+    @Test(arguments: [Provider.anthropic, .openai])
+    func syncCopyKeepsThePlanOnEachMac(provider: Provider) {
+        let shared = ProviderSyncRows.footer(shares: true, reason: nil, provider: provider)
+        let general = SyncSection.footer(choices: SyncChoices(sharedProviders: [provider]), status: .upToDate(.now), reason: nil)
 
-        #expect(shared.contains(ProviderSyncRows.anthropicPlanStaysLocal))
-        #expect(!cursor.contains("claude.ai"))
-        #expect(general.contains(ProviderSyncRows.anthropicPlanStaysLocal))
+        #expect(ProviderSyncRows.planStaysLocal == "Plan usage and sign-in stay on each Mac; API usage is shared.")
+        #expect(shared.hasSuffix(ProviderSyncRows.planStaysLocal))
+        #expect(general.contains(ProviderSyncRows.planStaysLocal))
+    }
+
+    @Test func cursorHasNoSyncSection() {
+        let cursor = ProviderRegistry.descriptor(for: .cursor)
+
+        #expect(cursor.shareableHalves.isEmpty)
+        #expect(!ProviderSettingsTab.menuBar.sections(for: cursor).contains(ProviderSyncSection.title))
+        #expect(ProviderSettingsTab.menuBar.sections(for: ProviderRegistry.descriptor(for: .openai)).contains(ProviderSyncSection.title))
+        #expect(ProviderRegistry.descriptor(for: .openai).shareableHalves == [.api])
     }
 }
 

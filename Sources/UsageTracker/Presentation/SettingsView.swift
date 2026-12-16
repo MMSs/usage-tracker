@@ -70,6 +70,11 @@ enum ProviderSettingsTab: Hashable {
         }
     }
 
+    /// The tab's sections for one provider: iCloud Sync only when it has a half that can be shared.
+    func sections(for descriptor: ProviderDescriptor) -> [String] {
+        descriptor.shareableHalves.isEmpty ? sections.filter { $0 != ProviderSyncSection.title } : sections
+    }
+
     /// One tab per half the provider has, then Menu bar.
     @MainActor
     static func tabs(for provider: ProviderViewModel) -> [ProviderSettingsTab] {
@@ -399,7 +404,7 @@ struct ProviderSettingsView: View {
     @Binding var openSection: String?
 
     private var accordion: Binding<SettingsAccordion> {
-        let titles = selectedTab.wrappedValue.sections
+        let titles = selectedTab.wrappedValue.sections(for: provider.descriptor)
         return Binding(
             get: { SettingsAccordion(titles: titles, open: openSection) },
             set: { openSection = $0.open }
@@ -532,14 +537,14 @@ struct ProviderSettingsView: View {
                 signsInOnTheWeb: CredentialStorageNote.signsInOnTheWeb(provider.descriptor.fields.filter { $0.half == half })
             )
 
-            ForEach(ProviderSettingsTab(half).sections, id: \.self) { title in
+            ForEach(ProviderSettingsTab(half).sections(for: provider.descriptor), id: \.self) { title in
                 section(title, half: half)
             }
         }
     }
 
     private var menuBarTab: some View {
-        ForEach(ProviderSettingsTab.menuBar.sections, id: \.self) { title in
+        ForEach(ProviderSettingsTab.menuBar.sections(for: provider.descriptor), id: \.self) { title in
             section(title, half: nil)
         }
     }
@@ -799,11 +804,13 @@ struct SyncSection: View {
             "Nothing leaves this Mac. Settings would share \(settingsScope) with your Macs on the same iCloud account; which providers are on stays per Mac."
         }
 
-        let names = Provider.allCases.filter(choices.sharesUsage(of:)).map { ProviderRegistry.descriptor(for: $0).displayName }
+        let shared = Provider.allCases.map(ProviderRegistry.descriptor(for:))
+            .filter { choices.sharesUsage(of: $0.id) && !$0.shareableHalves.isEmpty }
+        let names = shared.map(\.displayName)
         let usage = names.isEmpty
             ? "No provider shares its usage or credentials; each provider's Options tab can turn that on."
             : "\(list(names)) share\(names.count == 1 ? "s" : "") usage and credentials: one Mac asks per refresh and the others show its answer, history included."
-        let local = choices.sharesUsage(of: .anthropic) ? ProviderSyncRows.anthropicPlanStaysLocal : nil
+        let local = shared.contains { !$0.localOnlyHalves.isEmpty } ? ProviderSyncRows.planStaysLocal : nil
 
         let state: String? = switch status {
         case .off: choices.isOff ? reason : nil
@@ -869,8 +876,8 @@ struct ProviderSyncRows: View {
         }
     }
 
-    /// The claude.ai sign-in and its usage belong to each Mac; only the API half syncs.
-    static let anthropicPlanStaysLocal = "Anthropic plan usage (claude.ai) stays on each Mac; only its API usage is shared."
+    /// A web sign-in and its plan usage belong to each Mac; only the API half syncs.
+    static let planStaysLocal = "Plan usage and sign-in stay on each Mac; API usage is shared."
 
     static func footer(shares: Bool, reason: String?, provider: Provider? = nil) -> String {
         if let reason {
@@ -881,7 +888,8 @@ struct ProviderSyncRows: View {
         }
 
         let shared = "This provider's credentials are shared through iCloud Keychain, and your Macs take turns asking it and show one another's answer, history included. A Mac with the provider off takes no part."
-        return provider == .anthropic ? shared + " " + anthropicPlanStaysLocal : shared
+        let keepsPlanLocal = provider.map { ProviderRegistry.descriptor(for: $0).localOnlyHalves.contains(.subscription) } ?? false
+        return keepsPlanLocal ? shared + " " + planStaysLocal : shared
     }
 }
 
