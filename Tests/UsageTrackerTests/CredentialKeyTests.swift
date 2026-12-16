@@ -42,6 +42,24 @@ import Testing
         }
     }
 
+    @Test func legacySessionKeyRemovalAlsoDeletesFromThePreviousBundleService() {
+        withIsolatedDefaults { defaults in
+            let key = IdentifierMigration.legacyAnthropicSessionKey
+            let local = MemoryCredentialStore()
+            let previous = MemoryCredentialStore()
+            previous.values[key] = "sk-previous"
+
+            IdentifierMigration.removeLegacyClaudeSessionKey(local: local, shared: nil, previous: previous, defaults: defaults)
+            #expect(previous.values.isEmpty)
+            #expect(previous.removedKeys == [key])
+
+            // The same flag covers it: a later launch touches nothing.
+            previous.values[key] = "sk-previous"
+            IdentifierMigration.removeLegacyClaudeSessionKey(local: local, shared: nil, previous: previous, defaults: defaults)
+            #expect(previous.removedKeys == [key])
+        }
+    }
+
     @Test func webSessionStoreAnswersForTheSignInFieldAndPassesTheRestOn() throws {
         let inner = MemoryCredentialStore()
         var signedIn = true

@@ -33,12 +33,20 @@ struct IdentifierMigration {
     /// Deletes the pasted claude.ai session key from this Mac's and the
     /// shared Keychain, once. Deleting never reads the secret, so it never
     /// prompts; a failure is logged by status and not retried.
-    static func removeLegacyClaudeSessionKey(local: CredentialStoring, shared: CredentialStoring?, defaults: UserDefaults) {
+    /// `previous` is the old bundle ID's service, which a copy left behind by
+    /// an unfinished identifier migration may still hold. Each store is only
+    /// deleted from, never read.
+    static func removeLegacyClaudeSessionKey(
+        local: CredentialStoring,
+        shared: CredentialStoring?,
+        previous: CredentialStoring? = nil,
+        defaults: UserDefaults
+    ) {
         guard !defaults.bool(forKey: didRemoveLegacyClaudeSessionKey) else {
             return
         }
 
-        for store in [local, shared].compactMap({ $0 }) {
+        for store in [local, shared, previous].compactMap({ $0 }) {
             do {
                 try store.remove(legacyAnthropicSessionKey)
             } catch {

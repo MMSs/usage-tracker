@@ -694,7 +694,12 @@ final class AppModel: ObservableObject {
         // Sync before the providers: with credentials shared they read the iCloud Keychain items.
         let localCredentials = KeychainCredentialStore()
         let sharedCredentials = SyncEntitlements.hasKeychainSharing ? KeychainCredentialStore(synchronizable: true) : nil
-        IdentifierMigration.removeLegacyClaudeSessionKey(local: localCredentials, shared: sharedCredentials, defaults: .standard)
+        IdentifierMigration.removeLegacyClaudeSessionKey(
+            local: localCredentials,
+            shared: sharedCredentials,
+            previous: KeychainCredentialStore(service: AppIdentity.previousBundleID),
+            defaults: .standard
+        )
         let syncingCredentials = sharedCredentials.map { SyncingCredentialStore(local: localCredentials, shared: $0) }
 
         // Each Mac signs in to claude.ai on its own; nothing of it is in Keychain or synced.
