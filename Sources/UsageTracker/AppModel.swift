@@ -636,7 +636,7 @@ final class AppModel: ObservableObject {
         case .anthropic:
             (
                 AnthropicSubscriptionReportService(
-                    service: AnthropicUsageService(),
+                    service: AnthropicUsageService(web: UnavailableClaudeWebRequester()),
                     selectionStore: organizationStore,
                     models: models
                 ),
@@ -713,5 +713,15 @@ final class AppModel: ObservableObject {
             alertMonitor: AlertMonitor(notifier: SystemUsageNotifier(), store: UserDefaultsAlertStateStore()),
             sync: sync
         )
+    }
+}
+
+/// Temporary: stands in for the in-app sign-in bridge until the web view
+/// implementation replaces it, so the Anthropic subscription half reports an
+/// expired sign-in.
+@MainActor
+final class UnavailableClaudeWebRequester: ClaudeWebRequesting {
+    func send(_ request: ClaudeWebRequest) async throws -> ClaudeWebResponse {
+        throw FetchError.unauthorized
     }
 }

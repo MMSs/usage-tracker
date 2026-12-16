@@ -29,29 +29,20 @@ final class AnthropicSubscriptionReportService: ReportFetching, OrganizationScop
     }
 
     func fetchReport(credentials: [String: String], today: Date) async throws -> ProviderReport {
-        guard let sessionKey = credentials["session-key"] else {
-            throw FetchError.unauthorized
-        }
-
         // Known even when the fetch fails for want of a choice: that is when the picker needs them.
         defer {
-            organizations = service.organizations(sessionKey: sessionKey).map {
+            organizations = service.organizations().map {
                 AccountOrganization(id: $0.uuid, name: $0.name, detail: $0.detail)
             }
         }
 
-        let snapshot = try await service.fetchSubscription(sessionKey: sessionKey, organizationID: selectedOrganizationID)
+        let snapshot = try await service.fetchSubscription(organizationID: selectedOrganizationID)
 
         return AnthropicReportMapper.subscription(snapshot, now: today)
     }
 
     func startSession(credentials: [String: String]) async throws {
-        guard let sessionKey = credentials["session-key"] else {
-            throw FetchError.unauthorized
-        }
-
         try await service.startSession(
-            sessionKey: sessionKey,
             organizationID: selectedOrganizationID,
             model: models.model(for: Self.provider)
         )

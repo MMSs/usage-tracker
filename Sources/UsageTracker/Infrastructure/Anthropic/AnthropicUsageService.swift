@@ -3,69 +3,69 @@ import os
 
 @MainActor
 protocol AnthropicUsageFetching {
-    /// What the last listing found for `sessionKey`; empty when it was not the last one listed.
-    func organizations(sessionKey: String) -> [AnthropicOrganizationsResponse.Organization]
+    /// What the last listing found; empty before the first one and after `forgetOrganizations()`.
+    func organizations() -> [AnthropicOrganizationsResponse.Organization]
+    /// Forgets the listing, for a sign-out or an account change.
+    func forgetOrganizations()
     /// `organizationID` is the user's choice. A lone organization is used
     /// whatever it is; with several, one of them must be chosen, or this
     /// throws `FetchError.needsOrganizationChoice` without fetching usage.
-    func fetchSubscription(sessionKey: String, organizationID: String?) async throws -> AnthropicSubscriptionSnapshot
+    func fetchSubscription(organizationID: String?) async throws -> AnthropicSubscriptionSnapshot
     /// Opens the 5-hour session by creating a conversation, sending one
     /// message and deleting it again. Resolves the organization like
     /// `fetchSubscription` does.
-    func startSession(sessionKey: String, organizationID: String?, model: String) async throws
+    func startSession(organizationID: String?, model: String) async throws
 }
 
 final class AnthropicUsageService: AnthropicUsageFetching {
     private static let baseURL = "https://claude.ai/api"
-    private static let userAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Safari/605.1.15"
 
     private struct Organization {
         let uuid: String
         let planName: String?
     }
 
-    private let client: HTTPClient
+    private let web: ClaudeWebRequesting
     private var listedOrganizations: [AnthropicOrganizationsResponse.Organization] = []
-    /// The session key `listedOrganizations` belongs to; another key is
-    /// another account.
-    private var listedSessionKey: String?
     /// False when the listing may be out of date, so the next fetch lists again.
     private var listingIsCurrent = false
 
-    init(client: HTTPClient = URLSessionHTTPClient()) {
-        self.client = client
+    init(web: ClaudeWebRequesting) {
+        self.web = web
     }
 
-    func organizations(sessionKey: String) -> [AnthropicOrganizationsResponse.Organization] {
-        listedSessionKey == sessionKey ? listedOrganizations : []
+    func organizations() -> [AnthropicOrganizationsResponse.Organization] {
+        listedOrganizations
+    }
+
+    func forgetOrganizations() {
+        listedOrganizations = []
+        listingIsCurrent = false
     }
 
     func fetchSubscription(
-        sessionKey: String,
         organizationID: String? = nil
     ) async throws -> AnthropicSubscriptionSnapshot {
-        var organization = try await resolveOrganization(sessionKey: sessionKey, organizationID: organizationID)
+        var organization = try await resolveOrganization(organizationID: organizationID)
         let usage: AnthropicUsageResponse
 
         do {
-            usage = try await fetchUsage(organization: organization, sessionKey: sessionKey)
+            usage = try await fetchUsage(organization: organization)
         } catch let error as FetchError where Self.isStaleOrganization(error) {
             // The listed organization may be gone; list them once more.
             listingIsCurrent = false
-            organization = try await resolveOrganization(sessionKey: sessionKey, organizationID: organizationID)
-            usage = try await fetchUsage(organization: organization, sessionKey: sessionKey)
+            organization = try await resolveOrganization(organizationID: organizationID)
+            usage = try await fetchUsage(organization: organization)
         }
 
         // Accounts without extra usage answer these with 403 or 404; that is not an error.
         let spendLimit = try await fetchOptional(
             AnthropicOverageSpendLimit.self,
-            path: "organizations/\(organization.uuid)/overage_spend_limit",
-            sessionKey: sessionKey
+            path: "organizations/\(organization.uuid)/overage_spend_limit"
         )
         let creditGrant = try await fetchOptional(
             AnthropicOverageCreditGrant.self,
-            path: "organizations/\(organization.uuid)/overage_credit_grant",
-            sessionKey: sessionKey
+            path: "organizations/\(organization.uuid)/overage_credit_grant"
         )
 
         return AnthropicSubscriptionSnapshot(
@@ -76,36 +76,31 @@ final class AnthropicUsageService: AnthropicUsageFetching {
         )
     }
 
-    func startSession(sessionKey: String, organizationID: String?, model: String) async throws {
-        let organization = try await resolveOrganization(sessionKey: sessionKey, organizationID: organizationID)
+    func startSession(organizationID: String?, model: String) async throws {
+        let organization = try await resolveOrganization(organizationID: organizationID)
         let conversations = "organizations/\(organization.uuid)/chat_conversations"
         let conversation = UUID().uuidString.lowercased()
 
-        _ = try await send(sessionRequest(
-            path: conversations,
-            method: "POST",
-            sessionKey: sessionKey,
-            body: ["uuid": conversation, "name": ""]
-        ))
+        _ = try await send(Self.jsonRequest(path: conversations, method: "POST", body: ["uuid": conversation, "name": ""]))
 
         // Whatever happens to the message, the empty chat must not stay behind.
         do {
-            try await sendPing(path: "\(conversations)/\(conversation)/completion", sessionKey: sessionKey, model: model)
+            try await sendPing(path: "\(conversations)/\(conversation)/completion", model: model)
         } catch {
-            await deleteConversation(path: "\(conversations)/\(conversation)", sessionKey: sessionKey)
+            await deleteConversation(path: "\(conversations)/\(conversation)")
             throw error
         }
-        await deleteConversation(path: "\(conversations)/\(conversation)", sessionKey: sessionKey)
+        await deleteConversation(path: "\(conversations)/\(conversation)")
     }
 
     /// Retries once without the model on a 400 or 404, which is how the
     /// web endpoint answers a model the plan does not offer.
-    private func sendPing(path: String, sessionKey: String, model: String) async throws {
-        func completion(model: String?) -> URLRequest {
+    private func sendPing(path: String, model: String) async throws {
+        func completion(model: String?) -> ClaudeWebRequest {
             var body = ["prompt": "ping", "timezone": TimeZone.current.identifier]
             body["model"] = model
 
-            return sessionRequest(path: path, method: "POST", sessionKey: sessionKey, body: body, accept: "text/event-stream")
+            return Self.jsonRequest(path: path, method: "POST", body: body, accept: "text/event-stream")
         }
 
         do {
@@ -119,8 +114,8 @@ final class AnthropicUsageService: AnthropicUsageFetching {
     /// A failure only leaves an empty chat behind, so it never fails the start.
     /// Sent from a task of its own, which a cancelled start does not cancel:
     /// otherwise every cancelled start would leave an empty chat behind.
-    private func deleteConversation(path: String, sessionKey: String) async {
-        let request = sessionRequest(path: path, method: "DELETE", sessionKey: sessionKey, body: nil)
+    private func deleteConversation(path: String) async {
+        let request = Self.jsonRequest(path: path, method: "DELETE", body: nil)
         await Task {
             do {
                 _ = try await send(request)
@@ -141,14 +136,13 @@ final class AnthropicUsageService: AnthropicUsageFetching {
         }
     }
 
-    /// Lists the organizations once per session key, then takes the chosen
+    /// Lists the organizations once per listing, then takes the chosen
     /// one, or the only one.
-    private func resolveOrganization(sessionKey: String, organizationID: String?) async throws -> Organization {
-        if listedSessionKey != sessionKey || !listingIsCurrent {
-            let data = try await send(request(path: "organizations", sessionKey: sessionKey))
+    private func resolveOrganization(organizationID: String?) async throws -> Organization {
+        if !listingIsCurrent {
+            let data = try await send(Self.get("organizations"))
             let response = try HTTPResponseHandler.decode(AnthropicOrganizationsResponse.self, from: data)
             listedOrganizations = response.organizations
-            listedSessionKey = sessionKey
             listingIsCurrent = true
         }
 
@@ -173,8 +167,8 @@ final class AnthropicUsageService: AnthropicUsageFetching {
         return Organization(uuid: chosen.uuid, planName: chosen.planName)
     }
 
-    private func fetchUsage(organization: Organization, sessionKey: String) async throws -> AnthropicUsageResponse {
-        let data = try await send(request(path: "organizations/\(organization.uuid)/usage", sessionKey: sessionKey))
+    private func fetchUsage(organization: Organization) async throws -> AnthropicUsageResponse {
+        let data = try await send(Self.get("organizations/\(organization.uuid)/usage"))
 
         // The default decoder would silently drop every resets_at.
         let usage: AnthropicUsageResponse
@@ -201,9 +195,9 @@ final class AnthropicUsageService: AnthropicUsageFetching {
     }
 
     /// Nil on any failure except cancellation.
-    private func fetchOptional<T: Decodable>(_ type: T.Type, path: String, sessionKey: String) async throws -> T? {
+    private func fetchOptional<T: Decodable>(_ type: T.Type, path: String) async throws -> T? {
         do {
-            let data = try await send(request(path: path, sessionKey: sessionKey))
+            let data = try await send(Self.get(path))
 
             return try HTTPResponseHandler.decode(type, from: data, optional: true)
         } catch is CancellationError {
@@ -213,39 +207,37 @@ final class AnthropicUsageService: AnthropicUsageFetching {
         }
     }
 
-    private func request(path: String, sessionKey: String) -> URLRequest {
-        var request = URLRequest(url: URL(string: "\(Self.baseURL)/\(path)")!)
-        request.httpMethod = "GET"
-        request.setValue("sessionKey=\(sessionKey)", forHTTPHeaderField: "Cookie")
-        request.setValue("application/json", forHTTPHeaderField: "Accept")
-        request.setValue("https://claude.ai", forHTTPHeaderField: "Referer")
-        request.setValue("https://claude.ai", forHTTPHeaderField: "Origin")
-        request.setValue(Self.userAgent, forHTTPHeaderField: "User-Agent")
-
-        return request
+    private static func get(_ path: String) -> ClaudeWebRequest {
+        ClaudeWebRequest(path: path, method: "GET", body: nil, accept: "application/json")
     }
 
-    /// A state-changing request: the GET headers plus the ones the web app sends.
-    private func sessionRequest(
+    private static func jsonRequest(
         path: String,
         method: String,
-        sessionKey: String,
         body: [String: String]?,
         accept: String = "application/json"
-    ) -> URLRequest {
-        var request = request(path: path, sessionKey: sessionKey)
-        request.httpMethod = method
-        request.setValue(accept, forHTTPHeaderField: "Accept")
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue("https://claude.ai/new", forHTTPHeaderField: "Referer")
-        if let body {
-            request.httpBody = try? JSONSerialization.data(withJSONObject: body, options: [.sortedKeys])
-        }
-
-        return request
+    ) -> ClaudeWebRequest {
+        ClaudeWebRequest(
+            path: path,
+            method: method,
+            body: body.flatMap { try? JSONSerialization.data(withJSONObject: $0, options: [.sortedKeys]) },
+            accept: accept
+        )
     }
 
-    private func send(_ request: URLRequest) async throws -> Data {
-        try await HTTPResponseHandler.data(for: request, client: client)
+    private func send(_ request: ClaudeWebRequest) async throws -> Data {
+        let endpoint = LogFormat.endpoint(URL(string: "\(Self.baseURL)/\(request.path)"))
+        let start = ContinuousClock.now
+        let response = try await web.send(request)
+        let milliseconds = Int((ContinuousClock.now - start) / .milliseconds(1))
+
+        return try HTTPResponseHandler.check(
+            status: response.status,
+            contentType: response.contentType,
+            data: response.data,
+            method: request.method,
+            endpoint: endpoint,
+            milliseconds: milliseconds
+        )
     }
 }
