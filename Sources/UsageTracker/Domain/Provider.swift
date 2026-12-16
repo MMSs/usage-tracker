@@ -146,8 +146,7 @@ enum ProviderRegistry {
                 title: "Claude account",
                 isMultiline: false,
                 helpSteps: [
-                    "Sign in with your email code; Google sign-in may not work in this window.",
-                    "Each Mac signs in on its own.",
+                    "If Google sign-in doesn't work here, sign in with your email instead.",
                 ],
                 copyChip: nil,
                 entry: .webSignIn

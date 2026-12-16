@@ -469,6 +469,11 @@ import Testing
         #expect(!done(nil))
     }
 
+    @Test func signInHelpOffersEmailOnlyAsTheFallback() {
+        #expect(signInField.helpSteps == ["If Google sign-in doesn't work here, sign in with your email instead."])
+        #expect(WebSignInSheet.note == "If Google sign-in doesn't work, use your email instead.")
+    }
+
     @Test func signInRowUsesSiteName() {
         #expect(WebSignInRowState.Action.signIn.title(for: .cursor) == "Sign in to Cursor…")
         #expect(WebSignInRowState.Action.signIn.title(for: .chatGPT) == "Sign in to ChatGPT…")

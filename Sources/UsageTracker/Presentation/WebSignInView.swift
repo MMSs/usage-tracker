@@ -236,7 +236,7 @@ struct WebSignInRow: View {
 /// the session reports refreshes the half.
 struct WebSignInSheet: View {
     static let size = CGSize(width: 480, height: 640)
-    static let note = "Google sign-in may not work here; the email code does."
+    static let note = "If Google sign-in doesn't work, use your email instead."
 
     let session: WebSession
     @ObservedObject var appModel: AppModel
