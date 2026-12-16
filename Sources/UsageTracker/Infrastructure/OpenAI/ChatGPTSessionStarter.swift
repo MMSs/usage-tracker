@@ -67,9 +67,17 @@ final class UserDefaultsAutoStartPauseStore: AutoStartPauseStoring {
         "autoStartPageChangedCount.\(provider.rawValue)"
     }
 
+    /// The version the count was kept under; a count from another version is stale.
+    static func countVersionKey(for provider: Provider) -> String {
+        "autoStartPageChangedCountVersion.\(provider.rawValue)"
+    }
+
     func recordPageChanged(_ provider: Provider) {
-        let count = defaults.integer(forKey: Self.countKey(for: provider)) + 1
+        let countedVersion = defaults.string(forKey: Self.countVersionKey(for: provider))
+        let previous = countedVersion == version ? defaults.integer(forKey: Self.countKey(for: provider)) : 0
+        let count = previous + 1
         defaults.set(count, forKey: Self.countKey(for: provider))
+        defaults.set(version, forKey: Self.countVersionKey(for: provider))
         guard count >= Self.pauseAfter, let version else {
             return
         }
@@ -78,6 +86,7 @@ final class UserDefaultsAutoStartPauseStore: AutoStartPauseStoring {
 
     func recordOtherOutcome(_ provider: Provider) {
         defaults.removeObject(forKey: Self.countKey(for: provider))
+        defaults.removeObject(forKey: Self.countVersionKey(for: provider))
     }
 
     func isPaused(_ provider: Provider) -> Bool {

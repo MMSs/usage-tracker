@@ -26,7 +26,8 @@ enum ChatGPTComposer {
     /// `{error: "signedOut" | "humanCheck" | "noReply" | "inputFailed"}`, or
     /// `{error: "pageChanged", element}`, or `{networkError}`. A session read
     /// that fails or is not JSON is not a sign-out: the page decides.
-    /// Waits poll with `setTimeout`, since the hidden view never draws.
+    /// Waits poll with `setTimeout`, not animation frames, which an
+    /// invisible off-screen page is not guaranteed to get.
     static var script: String {
         """
         const composerSelectors = \(literal(composer));

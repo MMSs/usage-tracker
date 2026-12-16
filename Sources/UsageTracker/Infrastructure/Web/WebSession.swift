@@ -328,6 +328,25 @@ final class WebSession: WebRequesting {
         return box.value
     }
 
+    /// A transparent, borderless window far off-screen that can never become
+    /// key or main and stays out of the Window menu, Cmd-` cycling, Mission
+    /// Control and Exposé.
+    static func makeOffscreenWindow(size: NSSize) -> NSWindow {
+        let window = OffscreenWindow(
+            contentRect: NSRect(origin: NSPoint(x: -20_000, y: -20_000), size: size),
+            styleMask: .borderless,
+            backing: .buffered,
+            defer: false
+        )
+        window.isReleasedWhenClosed = false
+        window.alphaValue = 0
+        window.ignoresMouseEvents = true
+        window.isExcludedFromWindowsMenu = true
+        window.collectionBehavior = [.transient, .ignoresCycle, .stationary]
+        window.hidesOnDeactivate = false
+        return window
+    }
+
     /// The view gets a real size in a transparent, off-screen window, and
     /// keeps running while unseen, so the site lays out and its scripts run
     /// as in a browser window.
@@ -338,15 +357,7 @@ final class WebSession: WebRequesting {
         configuration.preferences.inactiveSchedulingPolicy = .none
         let frame = NSRect(x: 0, y: 0, width: 1024, height: 768)
         let view = WKWebView(frame: frame, configuration: configuration)
-        let window = NSWindow(
-            contentRect: frame.offsetBy(dx: -20_000, dy: -20_000),
-            styleMask: .borderless,
-            backing: .buffered,
-            defer: false
-        )
-        window.isReleasedWhenClosed = false
-        window.alphaValue = 0
-        window.ignoresMouseEvents = true
+        let window = Self.makeOffscreenWindow(size: frame.size)
         window.contentView = view
         window.orderBack(nil)
         let loader = PageLoader()
@@ -578,16 +589,34 @@ private final class NavigationDelegate: NSObject, WKNavigationDelegate {
     }
 }
 
+/// Never key or main, so it cannot take focus from the user's windows.
+private final class OffscreenWindow: NSWindow {
+    override var canBecomeKey: Bool { false }
+    override var canBecomeMain: Bool { false }
+}
+
 /// Reports whether one page load finished.
 @MainActor
 private final class PageLoader: NSObject, WKNavigationDelegate {
     private var navigation: WKNavigation?
     private var continuation: CheckedContinuation<Bool, Never>?
 
+    /// False on failure, and at once on cancellation, so the caller tears
+    /// its window down without waiting for the load.
     func load(_ url: URL, in view: WKWebView) async -> Bool {
-        await withCheckedContinuation { continuation in
-            self.continuation = continuation
-            navigation = view.load(URLRequest(url: url))
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                guard !Task.isCancelled else {
+                    continuation.resume(returning: false)
+                    return
+                }
+                self.continuation = continuation
+                navigation = view.load(URLRequest(url: url))
+            }
+        } onCancel: {
+            Task { @MainActor [weak self] in
+                self?.finish(false)
+            }
         }
     }
 

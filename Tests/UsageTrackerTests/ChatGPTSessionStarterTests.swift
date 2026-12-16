@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import Testing
 @testable import UsageTracker
@@ -143,6 +144,38 @@ struct ChatGPTSessionStarterTests {
         _ = try? await ChatGPTSessionStarter(page: changed, pauses: pauses).start()
 
         #expect(!pauses.isPaused(.openai))
+    }
+
+    @Test func aCountFromAnOlderVersionDoesNotCarryOver() async {
+        let (old, defaults) = pauseStore(version: "1.3.0")
+        old.recordPageChanged(.openai)
+        old.recordPageChanged(.openai)
+        #expect(old.isPaused(.openai))
+
+        let updated = UserDefaultsAutoStartPauseStore(defaults: defaults, version: "1.3.1")
+        #expect(!updated.isPaused(.openai))
+        let page = FakePage(["error": "pageChanged", "element": "composer"])
+        _ = try? await ChatGPTSessionStarter(page: page, pauses: updated).start()
+
+        #expect(!updated.isPaused(.openai))
+        #expect(defaults.integer(forKey: "autoStartPageChangedCount.openai") == 1)
+        updated.recordPageChanged(.openai)
+        #expect(updated.isPaused(.openai))
+    }
+
+    @Test func theStartWindowStaysOutOfTheUsersWay() {
+        let window = WebSession.makeOffscreenWindow(size: NSSize(width: 1024, height: 768))
+        defer { window.close() }
+
+        #expect(window.frame.size == NSSize(width: 1024, height: 768))
+        #expect(!(NSScreen.screens.contains { $0.frame.intersects(window.frame) }))
+        #expect(window.alphaValue == 0)
+        #expect(window.ignoresMouseEvents)
+        #expect(window.isExcludedFromWindowsMenu)
+        #expect(window.collectionBehavior.isSuperset(of: [.transient, .ignoresCycle, .stationary]))
+        #expect(!window.canBecomeKey)
+        #expect(!window.canBecomeMain)
+        #expect(!window.isReleasedWhenClosed)
     }
 
     @Test func aComposerThatTookNoTextIsAGenericFailure() async {
