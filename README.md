@@ -86,25 +86,20 @@ the login Keychain.
 The OpenAI tab takes two independent credentials. Each one switches on its
 own half, and each half has its own Enabled switch on the tab.
 
-- Codex auth.json: the contents of `~/.codex/auth.json`. Run `codex login` if
-  you have not already, then `cat ~/.codex/auth.json | pbcopy` and paste it
-  into the field. It shows your Codex subscription meters: the Session and
-  Weekly windows, each with its reset time, plus your plan name and a Credits
-  row when credits have been granted. In the menu bar they appear as `S` and
-  `W`.
+- ChatGPT account: click Sign in to sign in to chatgpt.com in a window inside
+  the app. If Google, Apple or Microsoft sign-in doesn't work there, use your
+  email instead. Each Mac signs in on its own: nothing is stored in Keychain or
+  synced. It shows your Codex subscription meters: the Session and Weekly
+  windows, each with its reset time, plus your plan name and a Credits row when
+  credits have been granted. In the menu bar they appear as `S` and `W`.
 - Admin key: an `sk-admin-...` key from
   [platform.openai.com](https://platform.openai.com/settings/organization/admin-keys)
   (Settings, Organization, Admin keys). It shows API spend and a daily cost
   chart, with an optional monthly API budget that drives the ring and pacing.
 
-The app refreshes the pasted Codex token when it expires and keeps the renewed
-token only in Keychain. Codex CLI and the app each hold their own copy of the
-token, so when one refreshes it the other's copy can stop working. If Codex
-asks you to log in again, or the OpenAI item shows `Expired`, run
-`codex login` and paste the new `auth.json` over the saved one.
-
-Both values save shortly after you stop typing, and only to the login
-Keychain.
+Without an Admin key, or with API usage switched off, only the subscription
+meters appear. The Admin key saves shortly after you stop typing, and only to
+the login Keychain.
 
 ## Popover
 
@@ -273,8 +268,9 @@ credential for Keychain access, because they are signed differently. Click
 ## Privacy
 
 Usage Tracker reads usage and spend from Cursor, Anthropic, and OpenAI using
-the credentials you paste. Session start, manual or auto, is the one thing that
-sends a real message (`ping`) on your account. Nothing else is sent.
+your in-app sign-ins and the admin keys you paste. Session start, manual or
+auto, is the one thing that sends a real message (`ping`) on your account.
+Nothing else is sent.
 
 Checking for updates fetches the update feed from github.com; it sends nothing
 about you or your usage.
@@ -283,12 +279,12 @@ about you or your usage.
 
 The admin keys use each provider's official API. The subscription meters do
 not: they read the private endpoints behind the Cursor dashboard, claude.ai
-and Codex, signed in with the cookie or token you paste. Those endpoints are
+and ChatGPT, signed in through the app's sign-in window. Those endpoints are
 undocumented, can change without notice, and may not be allowed by the
 provider's terms of service. Session start goes further and sends a real
 message on your account. A provider could limit or suspend an account used
 this way. Decide whether that risk is acceptable for your account before you
-paste a session credential or turn on session start.
+sign in or turn on session start.
 
 Usage Tracker is provided as is, without warranty of any kind, under the MIT
 License.
@@ -319,7 +315,7 @@ under the MIT License. Its full license text ships inside the app at
 2. In **System Settings > General > Login Items & Extensions**, remove Usage
    Tracker from the login items list.
 3. Delete `/Applications/Usage Tracker.app`.
-4. Sign out of Cursor and Claude in Settings, then delete the stored
+4. Sign out of Cursor, Claude and ChatGPT in Settings, then delete the stored
    credentials from the login Keychain:
 
 ```zsh
@@ -328,9 +324,9 @@ security delete-generic-password \
   -a "anthropic-admin-key"
 ```
 
-Cursor and Claude sign-ins keep nothing in Keychain; signing out of each
-removes its cookies. Repeat with `-a "openai-auth-json"` and
-`-a "openai-admin-key"` for the OpenAI ones.
+Cursor, Claude and ChatGPT sign-ins keep nothing in Keychain; signing out of
+each removes its cookies. Repeat with `-a "openai-admin-key"` for the OpenAI
+one.
 
 Builds before the rename used the identifier `com.mohab.usage-tracker`. The
 first launch of a newer build moves their credentials and settings over.
