@@ -14,6 +14,8 @@ struct ClaudeWebResponse: Sendable {
     let status: Int
     let contentType: String?
     let data: Data
+    /// The response's `Retry-After` header, so a 429 backs off like other providers.
+    var retryAfter: String? = nil
 }
 
 @MainActor
