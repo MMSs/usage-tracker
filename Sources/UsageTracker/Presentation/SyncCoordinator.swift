@@ -57,6 +57,7 @@ final class SyncCoordinator: ObservableObject {
     private let credentials: SyncingCredentialStore?
     private let preferences: SyncPreferencesStoring
     private let credentialKeys: [CredentialKey]
+    private let localOnlyHalves: (Provider) -> Set<Half>
     private let now: () -> Date
     /// The server's records as last seen, for their versions.
     private var records: [String: SyncRecord] = [:]
@@ -72,17 +73,21 @@ final class SyncCoordinator: ObservableObject {
 
     /// `transport` nil: this build has no iCloud entitlement. `credentials`
     /// nil: it has no keychain sharing, so no provider can be shared.
+    /// `localOnlyHalves` is the registry's; only tests pass another, since no
+    /// subscription half is shared in production.
     init(
         transport: SyncTransport?,
         credentials: SyncingCredentialStore?,
         preferences: SyncPreferencesStoring,
         credentialKeys: [CredentialKey] = IdentifierMigration.credentialKeys,
+        localOnlyHalves: @escaping (Provider) -> Set<Half> = SyncChoices.registryLocalOnlyHalves,
         now: @escaping () -> Date = Date.init
     ) {
         self.transport = transport
         self.credentials = credentials
         self.preferences = preferences
         self.credentialKeys = credentialKeys
+        self.localOnlyHalves = localOnlyHalves
         self.now = now
 
         let choices = Self.allowed(preferences.choices, transport: transport, credentials: credentials)
@@ -386,21 +391,21 @@ final class SyncCoordinator: ObservableObject {
                 }
             case "usage":
                 guard parts.count == 3, let provider = Provider(rawValue: parts[1]), let half = Half(rawValue: parts[2]),
-                      choices.sharesUsage(of: RefreshTarget(provider: provider, half: half)), let state = try body(SharedHalfState.self, record, joining: false)
+                      choices.sharesUsage(of: RefreshTarget(provider: provider, half: half), localOnlyHalves: localOnlyHalves), let state = try body(SharedHalfState.self, record, joining: false)
                 else {
                     return
                 }
                 delegate?.adoptShared(state, for: RefreshTarget(provider: provider, half: half))
             case "history":
                 // Merging is idempotent, so this Mac's own history may come back.
-                guard parts.count == 2, let provider = Provider(rawValue: parts[1]), choices.sharesSubscriptionData(of: provider),
+                guard parts.count == 2, let provider = Provider(rawValue: parts[1]), choices.sharesSubscriptionData(of: provider, localOnlyHalves: localOnlyHalves),
                       let history = try body(SharedHistory.self, record, joining: true)
                 else {
                     return
                 }
                 delegate?.mergeHistory(history.samples, for: provider)
             case "org":
-                guard parts.count == 2, let provider = Provider(rawValue: parts[1]), choices.sharesSubscriptionData(of: provider),
+                guard parts.count == 2, let provider = Provider(rawValue: parts[1]), choices.sharesSubscriptionData(of: provider, localOnlyHalves: localOnlyHalves),
                       let organization = try body(SharedOrganization.self, record, joining: joining)
                 else {
                     return
@@ -459,7 +464,7 @@ final class SyncCoordinator: ObservableObject {
     func prepareScheduledFetch(_ target: RefreshTarget, interval: TimeInterval) async -> SyncFetchDecision {
         // Whatever is shared catches up here, so a missed push only delays a change.
         await pull()
-        guard choices.sharesUsage(of: target), transport != nil else {
+        guard choices.sharesUsage(of: target, localOnlyHalves: localOnlyHalves), transport != nil else {
             return .fetch
         }
 
@@ -505,7 +510,7 @@ final class SyncCoordinator: ObservableObject {
     /// hands back the fetch turn. `fetched` false (the refresh was skipped)
     /// only hands back the turn. A newer answer already in iCloud wins.
     func publishRefresh(_ target: RefreshTarget, fetched: Bool = true) async {
-        guard choices.sharesUsage(of: target), transport != nil, let delegate else {
+        guard choices.sharesUsage(of: target, localOnlyHalves: localOnlyHalves), transport != nil, let delegate else {
             return
         }
 
@@ -518,7 +523,7 @@ final class SyncCoordinator: ObservableObject {
             if let state = delegate.sharedState(for: target), state.isShareable {
                 try await saveUsage(state, for: target)
             }
-            if target.half == .subscription, choices.sharesSubscriptionData(of: target.provider) {
+            if target.half == .subscription, choices.sharesSubscriptionData(of: target.provider, localOnlyHalves: localOnlyHalves) {
                 try await saveHistory(of: target.provider)
             }
         } catch {
@@ -603,18 +608,18 @@ final class SyncCoordinator: ObservableObject {
         }
 
         let organization = SyncRecordName.organization(provider)
-        if choices.sharesSubscriptionData(of: provider), records[organization] == nil, let id = delegate.selectedOrganization(for: provider) {
+        if choices.sharesSubscriptionData(of: provider, localOnlyHalves: localOnlyHalves), records[organization] == nil, let id = delegate.selectedOrganization(for: provider) {
             try await saveOrganization(id, for: provider)
         }
 
         for half in [Half.subscription, .api] {
             let target = RefreshTarget(provider: provider, half: half)
-            if choices.sharesUsage(of: target), records[SyncRecordName.usage(target)] == nil, let state = delegate.sharedState(for: target), state.isShareable {
+            if choices.sharesUsage(of: target, localOnlyHalves: localOnlyHalves), records[SyncRecordName.usage(target)] == nil, let state = delegate.sharedState(for: target), state.isShareable {
                 try await saveUsage(state, for: target)
             }
         }
 
-        if choices.sharesSubscriptionData(of: provider) {
+        if choices.sharesSubscriptionData(of: provider, localOnlyHalves: localOnlyHalves) {
             try await saveHistory(of: provider)
         }
     }
@@ -625,7 +630,7 @@ final class SyncCoordinator: ObservableObject {
     /// attempted one within `interval`, or another claimed it first. iCloud
     /// unreachable leaves it to this Mac, as without sync.
     func claimSessionStart(_ provider: Provider, within interval: TimeInterval) async -> Bool {
-        guard choices.sharesSubscriptionData(of: provider), let transport else {
+        guard choices.sharesSubscriptionData(of: provider, localOnlyHalves: localOnlyHalves), let transport else {
             return true
         }
 
@@ -653,7 +658,7 @@ final class SyncCoordinator: ObservableObject {
 
     /// Sends the organization chosen on this Mac to the others.
     func publishOrganization(_ id: String?, for provider: Provider) {
-        guard choices.sharesSubscriptionData(of: provider), transport != nil, !applyingRemote else {
+        guard choices.sharesSubscriptionData(of: provider, localOnlyHalves: localOnlyHalves), transport != nil, !applyingRemote else {
             return
         }
 

@@ -10,23 +10,16 @@ struct SyncChoices: Equatable, Sendable {
     /// reports, history, fetch turns, session starts and organization choice
     /// through CloudKit, so the Macs take turns asking it.
     var sharedProviders: Set<Provider>
-    /// The halves kept on each Mac, from the provider registry. Tests stand
-    /// in their own, since no subscription half is shared in production.
-    var localOnlyHalves: [Provider: Set<Half>]
 
-    init(
-        sharesSettings: Bool = false,
-        sharedProviders: Set<Provider> = [],
-        localOnlyHalves: [Provider: Set<Half>] = Self.registryLocalOnlyHalves
-    ) {
+    init(sharesSettings: Bool = false, sharedProviders: Set<Provider> = []) {
         self.sharesSettings = sharesSettings
         self.sharedProviders = sharedProviders
-        self.localOnlyHalves = localOnlyHalves
     }
 
-    static let registryLocalOnlyHalves = Dictionary(
-        uniqueKeysWithValues: ProviderRegistry.all.map { ($0.id, $0.localOnlyHalves) }
-    )
+    /// The registry's halves kept on each Mac.
+    static func registryLocalOnlyHalves(_ provider: Provider) -> Set<Half> {
+        ProviderRegistry.descriptor(for: provider).localOnlyHalves
+    }
 
     static let nothing = SyncChoices()
     static let everything = SyncChoices(sharesSettings: true, sharedProviders: Set(Provider.allCases))
@@ -39,16 +32,22 @@ struct SyncChoices: Equatable, Sendable {
     }
 
     /// Whether the half's usage goes through iCloud: its provider is shared
-    /// and the half is not kept on each Mac.
-    func sharesUsage(of target: RefreshTarget) -> Bool {
-        sharesUsage(of: target.provider)
-            && !(localOnlyHalves[target.provider]?.contains(target.half) ?? false)
+    /// and the half is not kept on each Mac. `localOnlyHalves` is the
+    /// registry's; only tests pass another.
+    func sharesUsage(
+        of target: RefreshTarget,
+        localOnlyHalves: (Provider) -> Set<Half> = registryLocalOnlyHalves
+    ) -> Bool {
+        sharesUsage(of: target.provider) && !localOnlyHalves(target.provider).contains(target.half)
     }
 
     /// Whether the provider's subscription-side history, organization choice
     /// and session starts go through iCloud.
-    func sharesSubscriptionData(of provider: Provider) -> Bool {
-        sharesUsage(of: RefreshTarget(provider: provider, half: .subscription))
+    func sharesSubscriptionData(
+        of provider: Provider,
+        localOnlyHalves: (Provider) -> Set<Half> = registryLocalOnlyHalves
+    ) -> Bool {
+        sharesUsage(of: RefreshTarget(provider: provider, half: .subscription), localOnlyHalves: localOnlyHalves)
     }
 
     /// The single choice the app offered before providers were shared one by one.

@@ -65,11 +65,9 @@ struct SimulatedMac {
         )
     }()
 
-    /// The choices with OpenAI's subscription half shared, as `sharedOpenAI` is.
-    static func sharingOpenAISubscription(_ choices: SyncChoices) -> SyncChoices {
-        var choices = choices
-        choices.localOnlyHalves[.openai] = []
-        return choices
+    /// The registry's local-only halves, but OpenAI's subscription half shared, as `sharedOpenAI` is.
+    static func localOnlyHalves(_ provider: Provider) -> Set<Half> {
+        provider == .openai ? [] : SyncChoices.registryLocalOnlyHalves(provider)
     }
 
     init(
@@ -87,8 +85,9 @@ struct SimulatedMac {
         sync = SyncCoordinator(
             transport: transport,
             credentials: credentials,
-            preferences: MemorySyncPreferencesStore(choices: Self.sharingOpenAISubscription(choices), deviceID: deviceID),
+            preferences: MemorySyncPreferencesStore(choices: choices, deviceID: deviceID),
             credentialKeys: [Self.openAIAuth, Self.anthropicKey],
+            localOnlyHalves: Self.localOnlyHalves,
             now: now
         )
         fetcher = StubReportFetcher(result: .success(report))
@@ -377,7 +376,7 @@ final class RecordingSyncDelegate: SyncApplying {
         await mac.sync.setSharesUsage(false, of: .openai)
 
         #expect(mac.local.values[SimulatedMac.openAIAuth] == "tok")
-        #expect(mac.sync.choices == SimulatedMac.sharingOpenAISubscription(.nothing))
+        #expect(mac.sync.choices == .nothing)
         #expect(mac.sync.status == .off)
     }
 
