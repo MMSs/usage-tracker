@@ -53,6 +53,19 @@ struct AnthropicUsageServiceTests {
         }
     }
 
+    @Test func tooManyRequestsBacksOffUntilRetryAfter() async throws {
+        var routes = try routes()
+        routes["/usage"] = .status(429, headers: ["Retry-After": "120"])
+        let service = AnthropicUsageService(web: FakeClaudeWebRequester(routes: routes))
+
+        do {
+            _ = try await service.fetchSubscription()
+            Issue.record("expected a throw")
+        } catch FetchError.rateLimited(let until) {
+            #expect(until != nil)
+        }
+    }
+
     @Test func forgettingTheOrganizationsListsThemAgain() async throws {
         let client = FakeClaudeWebRequester(routes: try routes())
         let service = AnthropicUsageService(web: client)

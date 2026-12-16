@@ -55,7 +55,7 @@ final class FakeClaudeWebRequester: ClaudeWebRequesting {
         case let .ok(json):
             return ClaudeWebResponse(status: 200, contentType: "application/json", data: Data(json.utf8))
         case let .status(code, headers):
-            return ClaudeWebResponse(status: code, contentType: headers["Content-Type"], data: Data())
+            return ClaudeWebResponse(status: code, contentType: headers["Content-Type"], data: Data(), retryAfter: headers["Retry-After"])
         }
     }
 }

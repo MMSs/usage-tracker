@@ -237,6 +237,7 @@ final class AnthropicUsageService: AnthropicUsageFetching {
             data: response.data,
             method: request.method,
             endpoint: endpoint,
+            retryAfter: response.retryAfter,
             milliseconds: milliseconds
         )
     }
