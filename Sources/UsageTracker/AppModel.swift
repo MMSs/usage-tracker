@@ -48,6 +48,8 @@ final class AppModel: ObservableObject {
     private var unopenedAutoStarts: [Provider: Int] = [:]
     /// Providers whose last automatic start has not been checked yet.
     private var autoStartsAwaitingCheck: Set<Provider> = []
+    /// Providers whose start found the site changed; auto-start waits for an update.
+    private let autoStartPauses: AutoStartPauseStoring?
     /// The reset of each provider's session as last seen open.
     private var lastOpenSessionReset: [Provider: Date] = [:]
     /// Halves whose refreshes are failing, so a streak alerts once.
@@ -73,7 +75,8 @@ final class AppModel: ObservableObject {
         sync: SyncCoordinator? = nil,
         webSessions: [Provider: WebSession] = [:],
         claudeUsage: AnthropicUsageFetching? = nil,
-        cursorUsage: DailySpendFetching? = nil
+        cursorUsage: DailySpendFetching? = nil,
+        autoStartPauses: AutoStartPauseStoring? = nil
     ) {
         self.providers = providers
         self.credentialStore = credentialStore
@@ -88,6 +91,7 @@ final class AppModel: ObservableObject {
         self.webSessions = webSessions
         self.claudeUsage = claudeUsage
         self.cursorUsage = cursorUsage
+        self.autoStartPauses = autoStartPauses
         alertsEnabled = alertMonitor?.isEnabled ?? true
         alertKinds = Set(AlertKind.allCases.filter { alertMonitor?.isEnabled($0) ?? $0.defaultEnabled })
         globalAppearance = appearanceStore.appearance()
@@ -338,6 +342,11 @@ final class AppModel: ObservableObject {
         }
 
         guard unopenedAutoStarts[id, default: 0] < Self.autoStartPauseAfter else {
+            return
+        }
+
+        // The start's page changed under this version; the Start button still tries.
+        if autoStartPauses?.isPaused(id) == true {
             return
         }
 
@@ -693,6 +702,7 @@ final class AppModel: ObservableObject {
         claude: (usage: AnthropicUsageFetching, organizations: OrganizationSelectionStoring),
         cursorUsage: CursorUsageService,
         openAIUsage: OpenAIUsageFetching,
+        chatGPTStarter: ChatGPTSessionStarter?,
         models: SessionModelStoring
     ) -> (subscription: ReportFetching?, api: ReportFetching?) {
         switch provider {
@@ -709,7 +719,7 @@ final class AppModel: ObservableObject {
             )
         case .openai:
             (
-                OpenAISubscriptionReportService(usage: openAIUsage),
+                OpenAISubscriptionReportService(usage: openAIUsage, starter: chatGPTStarter),
                 OpenAIAPIReportService(service: OpenAICostService())
             )
         }
@@ -812,6 +822,8 @@ final class AppModel: ObservableObject {
         let claudeUsage = AnthropicUsageService(web: claudeSession)
         let cursorUsage = CursorUsageService(web: cursorSession)
         let openAIUsage = OpenAIUsageService(web: chatGPTSession)
+        let autoStartPauses = UserDefaultsAutoStartPauseStore()
+        let chatGPTStarter = ChatGPTSessionStarter(page: chatGPTSession, pauses: autoStartPauses)
         // The claude.ai organization belongs to this Mac's sign-in, so its choice stays here.
         let claudeOrganizations = UserDefaultsOrganizationSelectionStore()
 
@@ -822,6 +834,7 @@ final class AppModel: ObservableObject {
                 claude: (claudeUsage, claudeOrganizations),
                 cursorUsage: cursorUsage,
                 openAIUsage: openAIUsage,
+                chatGPTStarter: chatGPTStarter,
                 models: models
             )
             return ProviderViewModel(
@@ -852,7 +865,8 @@ final class AppModel: ObservableObject {
             sync: sync,
             webSessions: webSessions,
             claudeUsage: claudeUsage,
-            cursorUsage: cursorUsage
+            cursorUsage: cursorUsage,
+            autoStartPauses: autoStartPauses
         )
     }
 }

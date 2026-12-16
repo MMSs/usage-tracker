@@ -235,6 +235,67 @@ final class WebSession: WebRequesting {
         isOnlineOverride?() ?? online
     }
 
+    // MARK: Page scripts
+
+    /// Loads `url` in a second hidden view on the same data store and runs
+    /// `script` there, so a long-running page script neither navigates away
+    /// the page usage requests run in nor dies when that page reloads. The
+    /// view is dropped afterwards. A load failure, a script that could not
+    /// run, a `{networkError}` result or `timeout` fails as `.offline` or
+    /// `.transport`.
+    func runPageScript(_ script: String, url: URL, timeout: Duration) async throws -> [String: Any] {
+        try Task.checkCancellation()
+        let result: Any?
+        do {
+            if let evaluateOverride {
+                result = try await evaluateOverride(script, [:])
+            } else {
+                result = try await runInFreshView(script, url: url, timeout: timeout)
+            }
+        } catch {
+            try Task.checkCancellation()
+            throw networkFailure()
+        }
+        try Task.checkCancellation()
+
+        guard let object = result as? [String: Any] else {
+            throw FetchError.invalidResponse
+        }
+        if object["networkError"] != nil {
+            throw networkFailure()
+        }
+        return object
+    }
+
+    private func runInFreshView(_ script: String, url: URL, timeout: Duration) async throws -> Any? {
+        let view = WKWebView(frame: .zero, configuration: makeConfiguration())
+        let loader = PageLoader()
+        view.navigationDelegate = loader
+        // Blanking the page ends the load or the running script, whichever is pending.
+        let stop = { @MainActor [weak view] in
+            _ = view?.load(URLRequest(url: URL(string: "about:blank")!))
+        }
+        let timer = Task { @MainActor in
+            try? await Task.sleep(for: timeout)
+            if !Task.isCancelled { stop() }
+        }
+        defer {
+            timer.cancel()
+            view.stopLoading()
+            view.navigationDelegate = nil
+        }
+
+        return try await withTaskCancellationHandler {
+            guard await loader.load(url, in: view) else {
+                throw FetchError.transport
+            }
+            try Task.checkCancellation()
+            return try await view.callAsyncJavaScript(script, arguments: [:], in: nil, contentWorld: .defaultClient)
+        } onCancel: {
+            Task { @MainActor in stop() }
+        }
+    }
+
     // MARK: Loading
 
     private enum LoadOutcome {
@@ -434,6 +495,56 @@ private final class NavigationDelegate: NSObject, WKNavigationDelegate {
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: any Error) {
         MainActor.assumeIsolated { onEnd(navigation, error) }
+    }
+}
+
+/// Reports whether one page load finished.
+@MainActor
+private final class PageLoader: NSObject, WKNavigationDelegate {
+    private var navigation: WKNavigation?
+    private var continuation: CheckedContinuation<Bool, Never>?
+
+    func load(_ url: URL, in view: WKWebView) async -> Bool {
+        await withCheckedContinuation { continuation in
+            self.continuation = continuation
+            navigation = view.load(URLRequest(url: url))
+        }
+    }
+
+    private func end(_ navigation: WKNavigation?, loaded: Bool) {
+        guard navigation === self.navigation else {
+            // A later navigation (the blank page that stops a stalled load) ends this one.
+            if !loaded { finish(false) }
+            return
+        }
+        finish(loaded)
+    }
+
+    private func finish(_ loaded: Bool) {
+        continuation?.resume(returning: loaded)
+        continuation = nil
+    }
+
+    nonisolated func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        MainActor.assumeIsolated { end(navigation, loaded: true) }
+    }
+
+    nonisolated func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: any Error) {
+        MainActor.assumeIsolated { end(navigation, loaded: false) }
+    }
+
+    nonisolated func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: any Error) {
+        MainActor.assumeIsolated { end(navigation, loaded: false) }
+    }
+
+    nonisolated func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        MainActor.assumeIsolated { finish(false) }
+    }
+}
+
+extension WebSession: ChatGPTPageScripting {
+    func run(script: String, at url: URL, timeout: Duration) async throws -> [String: Any] {
+        try await runPageScript(script, url: url, timeout: timeout)
     }
 }
 

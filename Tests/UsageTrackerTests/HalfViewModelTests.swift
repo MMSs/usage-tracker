@@ -991,6 +991,40 @@ final class StubOrganizationScopedFetcher: ReportFetching, OrganizationScopedFet
         #expect(fetcher.fetchCount == 0)
     }
 
+    @Test func aStartFailureWithCopyShowsItUntilTheNextStart() async {
+        store.values[key] = "sk"
+        fetcher.startResults = [.failure(ChatGPTStartError.humanCheck), .success(())]
+        let model = makeModel()
+
+        #expect(await !model.startSession())
+        #expect(model.sessionStart == .failed)
+        #expect(model.sessionStartMessage == ChatGPTStartError.humanCheck.userMessage)
+
+        #expect(await model.startSession())
+        #expect(model.sessionStartMessage == nil)
+    }
+
+    @Test func aStartFailureWithoutCopyHasNoMessage() async {
+        store.values[key] = "sk"
+        fetcher.startResults = [.failure(FetchError.offline)]
+        let model = makeModel()
+
+        #expect(await !model.startSession())
+        #expect(model.sessionStartMessage == nil)
+    }
+
+    @Test func aFailedStartLeavesTheUsageFetchAlone() async {
+        store.values[key] = "sk"
+        fetcher.startResults = [.failure(ChatGPTStartError.pageChanged(element: "composer"))]
+        let model = makeModel()
+
+        #expect(await !model.startSession())
+        await model.refresh(manual: true)
+
+        #expect(model.status == .ready)
+        #expect(model.report != nil)
+    }
+
     @Test func aCancelledStartReturnsToIdle() async {
         store.values[key] = "sk"
         fetcher.startResults = [.failure(CancellationError())]

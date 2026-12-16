@@ -86,7 +86,8 @@ import Testing
 
     /// A model whose Anthropic subscription half is `starter`, with the clock `clock`.
     private func makeAutoStartModel(
-        starter: StubSessionFetcher, clock: Clock, autoStart: Bool = true, apiFetcher: StubReportFetcher? = nil
+        starter: StubSessionFetcher, clock: Clock, autoStart: Bool = true, apiFetcher: StubReportFetcher? = nil,
+        autoStartPauses: AutoStartPauseStoring? = nil
     ) -> AppModel {
         let providers = ProviderRegistry.all.map { descriptor in
             ProviderViewModel(
@@ -107,7 +108,8 @@ import Testing
             networkObserver: ControllableNetworkObserver(),
             sleep: { [sleeper] duration in await sleeper.sleep(duration) },
             now: { clock.date },
-            alertMonitor: AlertMonitor(notifier: notifier, store: alertStore)
+            alertMonitor: AlertMonitor(notifier: notifier, store: alertStore),
+            autoStartPauses: autoStartPauses
         )
         model.setSettings(ProviderSettings(autoStartSessions: autoStart), for: .anthropic)
         return model
@@ -138,6 +140,22 @@ import Testing
         await waitUntil { starter.startCount == 2 }
 
         #expect(starter.startCount == 2)
+    }
+
+    @Test func aPausedProviderIsNotAutoStartedButCanStillBeStartedByHand() async {
+        configureAll()
+        let clock = Clock()
+        let starter = StubSessionFetcher(fetchResult: .success(sessionReport(open: false, at: clock.date)))
+        let defaults = UserDefaults(suiteName: "AppModelTests.pause.\(UUID().uuidString)")!
+        let pauses = UserDefaultsAutoStartPauseStore(defaults: defaults, version: "1.3.0")
+        pauses.pause(.anthropic)
+        let model = makeAutoStartModel(starter: starter, clock: clock, autoStartPauses: pauses)
+
+        await model.refreshAll(manual: false)
+        #expect(starter.startCount == 0)
+
+        await model.provider(.anthropic).subscription?.startSession()
+        #expect(starter.startCount == 1)
     }
 
     @Test func autoStartIsOffByDefault() async {

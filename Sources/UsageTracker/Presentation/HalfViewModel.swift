@@ -33,6 +33,9 @@ final class HalfViewModel: ObservableObject {
     @Published private(set) var selectedOrganizationID: String?
     /// Progress of the last "start the session" request.
     @Published private(set) var sessionStart: SessionStartState = .idle
+    /// What the last failed start says to the user, when its starter wrote
+    /// copy for it; nil otherwise and once another start begins.
+    @Published private(set) var sessionStartMessage: String?
     /// When a start was last attempted, from the button or automatically,
     /// failed or not; the automatic start waits on it.
     private(set) var lastSessionStartAttempt: Date?
@@ -307,6 +310,7 @@ final class HalfViewModel: ObservableObject {
 
         let name = logName
         sessionStart = .starting
+        sessionStartMessage = nil
         lastSessionStartAttempt = now()
         do {
             let values = try readValues()
@@ -324,6 +328,7 @@ final class HalfViewModel: ObservableObject {
         } catch {
             // The type name only: an error's description could quote a response.
             Log.refresh.error("\(name, privacy: .public): session start failed \(String(describing: type(of: error)), privacy: .public)")
+            sessionStartMessage = (error as? SessionStartFailure)?.userMessage
             sessionStart = .failed
             return false
         }

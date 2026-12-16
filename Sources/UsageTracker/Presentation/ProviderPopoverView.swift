@@ -271,7 +271,7 @@ struct ProviderPopoverView: View {
         }
 
         if half.sessionStart == .failed, provider.sessionIsClosed {
-            Text("Couldn't start session")
+            Text(half.sessionStartMessage ?? "Couldn't start session")
                 .font(.caption)
                 .foregroundStyle(.red)
         }

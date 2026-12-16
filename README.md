@@ -197,10 +197,13 @@ it never posts while the Mac is offline.
 
 Anthropic and OpenAI subscription windows last 5 hours and begin with your
 first message. While the session is not running, the popover's Limits section
-shows a Start session button. It sends the one-word message `ping` with the
-cheapest model to begin the window, then refreshes. Anthropic creates a
-claude.ai chat, sends the message, and deletes the chat; OpenAI makes one Codex
-request.
+shows a Start session button. It sends the one-word message `ping` to begin
+the window, then refreshes. Anthropic creates a claude.ai chat, sends the
+message with the cheapest model, and deletes the chat. OpenAI sends the message
+in a ChatGPT Temporary chat, through the signed-in chatgpt.com page, and waits
+for the reply. If chatgpt.com asks to verify you're human, the start fails
+rather than working around it; if the page has changed, auto-start pauses until
+the app is updated.
 
 Auto-start sessions, in the Schedule section of the provider's Subscription
 tab, does the same as soon as the previous window ends. It is off by default, runs at most once per 10
