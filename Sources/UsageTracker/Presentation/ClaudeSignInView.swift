@@ -66,10 +66,17 @@ enum ClaudeSignInRowState: Equatable {
 final class ClaudeSignInFlow: ObservableObject {
     @Published var showsSheet = false
     @Published private(set) var isSigningOut = false
+    /// The cookie was still there after the sign-out and its grace period.
+    @Published private(set) var signOutFailed = false
+    static let signOutFailedText = "Couldn't sign out. Try again."
     private var opensAfterSignOut = false
+    private var attempt = 0
     private let signOut: @MainActor () async -> Void
+    private let grace: Duration
 
-    init(signOut: @escaping @MainActor () async -> Void) {
+    /// `grace` is how long after `signOut` returns the signed-out read may take.
+    init(grace: Duration = .seconds(3), signOut: @escaping @MainActor () async -> Void) {
+        self.grace = grace
         self.signOut = signOut
     }
 
@@ -107,7 +114,20 @@ final class ClaudeSignInFlow: ObservableObject {
         }
 
         isSigningOut = true
-        Task { await signOut() }
+        signOutFailed = false
+        attempt += 1
+        let current = attempt
+        Task {
+            await signOut()
+            try? await Task.sleep(for: grace)
+            guard isSigningOut, attempt == current else {
+                return
+            }
+            // Still signed in: give the buttons back rather than leave them disabled.
+            isSigningOut = false
+            opensAfterSignOut = false
+            signOutFailed = true
+        }
     }
 }
 
@@ -169,6 +189,12 @@ struct ClaudeSignInRow: View {
                             .disabled(flow.isSigningOut)
                     }
                 }
+            }
+
+            if flow.signOutFailed {
+                Text(ClaudeSignInFlow.signOutFailedText)
+                    .font(.caption)
+                    .foregroundStyle(.red)
             }
 
             if showsHelp {

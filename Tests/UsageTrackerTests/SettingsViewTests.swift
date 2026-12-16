@@ -405,6 +405,24 @@ import Testing
         #expect(!flow.showsSheet)
     }
 
+    @Test func aSignOutThatLeavesTheCookieGivesTheButtonsBackWithAMessage() async throws {
+        let flow = ClaudeSignInFlow(grace: .milliseconds(10)) {}
+
+        flow.signIn(from: .signInAgain, signedIn: true)
+        #expect(flow.isSigningOut)
+        try await Task.sleep(for: .milliseconds(200))
+
+        #expect(!flow.isSigningOut)
+        #expect(flow.signOutFailed)
+        #expect(!flow.showsSheet)
+        // A late signed-out read no longer opens the sheet.
+        flow.observe(signedIn: false)
+        #expect(!flow.showsSheet)
+
+        flow.signOutTapped()
+        #expect(!flow.signOutFailed)
+    }
+
     @Test func aBlankPopupIsNotLoaded() {
         #expect(!ClaudeSignInWebView.Coordinator.loadsInPlace(nil))
         #expect(!ClaudeSignInWebView.Coordinator.loadsInPlace(URL(string: "about:blank")))
