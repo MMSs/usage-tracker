@@ -366,19 +366,27 @@ import Testing
 
     @Test func signingInFromExpiredSignsOutFirstAndOpensOnceSignedOutIsSeen() async {
         var signOuts = 0
-        let flow = ClaudeSignInFlow { signOuts += 1 }
+        // The grace period stands in for the cookie read that follows the sign-out.
+        var duringGrace: () -> Void = {}
+        let flow = ClaudeSignInFlow(grace: { duringGrace() }) { signOuts += 1 }
+        duringGrace = { [flow] in
+            #expect(signOuts == 1)
+            #expect(flow.isSigningOut)
+            #expect(!flow.showsSheet)
+            flow.observe(signedIn: true)
+            #expect(!flow.showsSheet)
+            flow.observe(signedIn: false)
+        }
 
         flow.signIn(from: .signInAgain, signedIn: true)
-        await Task.yield()
-        #expect(signOuts == 1)
         #expect(flow.isSigningOut)
         #expect(!flow.showsSheet)
+        await flow.signOutTask?.value
 
-        flow.observe(signedIn: true)
-        #expect(!flow.showsSheet)
-        flow.observe(signedIn: false)
+        #expect(signOuts == 1)
         #expect(flow.showsSheet)
         #expect(!flow.isSigningOut)
+        #expect(!flow.signOutFailed)
     }
 
     @Test func signingInWhileSignedOutOpensAtOnce() async {
@@ -389,28 +397,33 @@ import Testing
         #expect(flow.showsSheet)
         flow.showsSheet = false
         flow.signIn(from: .signInAgain, signedIn: false)
-        await Task.yield()
         #expect(flow.showsSheet)
         #expect(signOuts == 0)
     }
 
     @Test func signOutStaysBusyUntilSignedOutIsSeen() async {
-        let flow = ClaudeSignInFlow {}
+        var duringGrace: () -> Void = {}
+        let flow = ClaudeSignInFlow(grace: { duringGrace() }) {}
+        duringGrace = { [flow] in
+            #expect(flow.isSigningOut)
+            flow.observe(signedIn: false)
+        }
 
         flow.signOutTapped()
-        await Task.yield()
         #expect(flow.isSigningOut)
-        flow.observe(signedIn: false)
+        await flow.signOutTask?.value
+
         #expect(!flow.isSigningOut)
         #expect(!flow.showsSheet)
+        #expect(!flow.signOutFailed)
     }
 
-    @Test func aSignOutThatLeavesTheCookieGivesTheButtonsBackWithAMessage() async throws {
-        let flow = ClaudeSignInFlow(grace: .milliseconds(10)) {}
+    @Test func aSignOutThatLeavesTheCookieGivesTheButtonsBackWithAMessage() async {
+        let flow = ClaudeSignInFlow(grace: {}) {}
 
         flow.signIn(from: .signInAgain, signedIn: true)
         #expect(flow.isSigningOut)
-        try await Task.sleep(for: .milliseconds(200))
+        await flow.signOutTask?.value
 
         #expect(!flow.isSigningOut)
         #expect(flow.signOutFailed)
@@ -423,11 +436,11 @@ import Testing
         #expect(!flow.signOutFailed)
     }
 
-    @Test func aLateSignedOutReadClearsTheFailureMessage() async throws {
-        let flow = ClaudeSignInFlow(grace: .milliseconds(10)) {}
+    @Test func aLateSignedOutReadClearsTheFailureMessage() async {
+        let flow = ClaudeSignInFlow(grace: {}) {}
 
         flow.signOutTapped()
-        try await Task.sleep(for: .milliseconds(200))
+        await flow.signOutTask?.value
         #expect(flow.signOutFailed)
 
         flow.observe(signedIn: false)

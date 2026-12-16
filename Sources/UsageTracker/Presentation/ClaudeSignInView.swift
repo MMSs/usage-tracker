@@ -72,10 +72,15 @@ final class ClaudeSignInFlow: ObservableObject {
     private var opensAfterSignOut = false
     private var attempt = 0
     private let signOut: @MainActor () async -> Void
-    private let grace: Duration
+    private let grace: @MainActor () async -> Void
+    /// The running sign-out, through its grace period; tests await it.
+    private(set) var signOutTask: Task<Void, Never>?
 
-    /// `grace` is how long after `signOut` returns the signed-out read may take.
-    init(grace: Duration = .seconds(3), signOut: @escaping @MainActor () async -> Void) {
+    /// `grace` waits as long as the signed-out read may take after `signOut` returns.
+    init(
+        grace: @escaping @MainActor () async -> Void = { try? await Task.sleep(for: .seconds(3)) },
+        signOut: @escaping @MainActor () async -> Void
+    ) {
         self.grace = grace
         self.signOut = signOut
     }
@@ -121,9 +126,9 @@ final class ClaudeSignInFlow: ObservableObject {
         signOutFailed = false
         attempt += 1
         let current = attempt
-        Task {
+        signOutTask = Task {
             await signOut()
-            try? await Task.sleep(for: grace)
+            await grace()
             guard isSigningOut, attempt == current else {
                 return
             }
