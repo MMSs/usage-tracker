@@ -8,16 +8,15 @@ final class WebSessionCredentialStore: CredentialStoring {
     static let signedInValue = "signed-in"
 
     private let inner: CredentialStoring
-    /// Nil until the session has read its cookies once. An unknown state
-    /// answers as signed in, so launch keeps the last report rather than
-    /// clearing it; the session reports the real state once it knows.
-    private let isSignedIn: () -> Bool?
+    /// The caller answers for the time before the session's first cookie
+    /// read (the live app, with the last known state).
+    private let isSignedIn: () -> Bool
     private let signOut: () -> Void
     private let webKeys: Set<CredentialKey>
 
     init(
         inner: CredentialStoring,
-        isSignedIn: @escaping () -> Bool?,
+        isSignedIn: @escaping () -> Bool,
         signOut: @escaping () -> Void,
         webKeys: Set<CredentialKey> = WebSessionCredentialStore.registryWebKeys
     ) {
@@ -37,7 +36,7 @@ final class WebSessionCredentialStore: CredentialStoring {
             return try inner.credential(for: key)
         }
 
-        return isSignedIn() ?? true ? Self.signedInValue : nil
+        return isSignedIn() ? Self.signedInValue : nil
     }
 
     func hasCredential(for key: CredentialKey) throws -> Bool {
@@ -45,7 +44,7 @@ final class WebSessionCredentialStore: CredentialStoring {
             return try inner.hasCredential(for: key)
         }
 
-        return isSignedIn() ?? true
+        return isSignedIn()
     }
 
     /// Signing in happens in the web view; there is nothing to save.

@@ -658,14 +658,24 @@ final class AppModel: ObservableObject {
 
     // MARK: claude.ai sign-in
 
-    /// The first cookie read finished. Signed in, the schedule fetches as
-    /// usual; signed out, the half drops what launch kept for it.
+    /// Whether this Mac was signed in to claude.ai when last known. Stands in
+    /// for the sign-in until the first cookie read, so a launch neither drops
+    /// the last report of a signed-in Mac nor shows a never-signed-in one as set up.
+    static let claudeSignedInKey = "claudeSignedIn"
+
+    /// The first cookie read finished and disagreed with the remembered
+    /// state: signed out, the half drops what launch kept for it; signed in,
+    /// it fetches.
     static func claudeSignInKnown(_ signedIn: Bool, usage: AnthropicUsageFetching, provider: ProviderViewModel) async {
-        guard !signedIn else {
+        guard let half = provider.subscription else {
             return
         }
 
-        await claudeSignInChanged(usage: usage, provider: provider)
+        if !signedIn, half.isConfigured {
+            await claudeSignInChanged(usage: usage, provider: provider)
+        } else if signedIn, !half.isConfigured {
+            await provider.refresh(.subscription, manual: true)
+        }
     }
 
     /// A sign-in or sign-out. The organizations, the choice, the cache and
@@ -691,7 +701,9 @@ final class AppModel: ObservableObject {
         let claudeSession = ClaudeWebSession()
         let credentialStore: CredentialStoring = WebSessionCredentialStore(
             inner: syncingCredentials ?? localCredentials,
-            isSignedIn: { [weak claudeSession] in claudeSession?.signInState },
+            isSignedIn: { [weak claudeSession] in
+                claudeSession?.signInState ?? UserDefaults.standard.bool(forKey: claudeSignedInKey)
+            },
             signOut: { [weak claudeSession] in Task { await claudeSession?.signOut() } }
         )
         let sync = SyncCoordinator(
@@ -731,9 +743,11 @@ final class AppModel: ObservableObject {
 
         if let anthropic = providers.first(where: { $0.id == .anthropic }) {
             claudeSession.onSignInKnown = { signedIn in
+                UserDefaults.standard.set(signedIn, forKey: claudeSignedInKey)
                 Task { await claudeSignInKnown(signedIn, usage: claudeUsage, provider: anthropic) }
             }
-            claudeSession.onSignInChange = { _ in
+            claudeSession.onSignInChange = { signedIn in
+                UserDefaults.standard.set(signedIn, forKey: claudeSignedInKey)
                 Task { await claudeSignInChanged(usage: claudeUsage, provider: anthropic) }
             }
         }

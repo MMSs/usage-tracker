@@ -44,14 +44,12 @@ import Testing
 
     @Test func webSessionStoreAnswersForTheSignInFieldAndPassesTheRestOn() throws {
         let inner = MemoryCredentialStore()
-        var signedIn: Bool? = true
+        var signedIn = true
         var signOuts = 0
         let store = WebSessionCredentialStore(inner: inner, isSignedIn: { signedIn }, signOut: { signOuts += 1 })
         let web = CredentialKey(provider: .anthropic, fieldID: "claude-sign-in")
         let admin = CredentialKey(provider: .anthropic, fieldID: "admin-key")
 
-        #expect(try store.credential(for: web) == "signed-in")
-        signedIn = nil
         #expect(try store.credential(for: web) == "signed-in")
         signedIn = false
         #expect(try store.credential(for: web) == nil)

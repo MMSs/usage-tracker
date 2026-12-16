@@ -1291,15 +1291,21 @@ import Testing
 }
 
 /// The claude.ai sign-in wiring: what the Anthropic subscription half does
-/// when the web session learns or changes its sign-in state.
-@Suite @MainActor struct ClaudeSignInWiringTests {
+/// when the web session learns or changes its sign-in state. `signedIn`
+/// plays the store's answer: the remembered state until the first cookie
+/// read, the session's after.
+@Suite @MainActor final class ClaudeSignInWiringTests {
     private final class StubUsage: AnthropicUsageFetching {
         var forgetCount = 0
+        var fetchCount = 0
         var error: FetchError = .unauthorized
 
         func organizations() -> [AnthropicOrganizationsResponse.Organization] { [] }
         func forgetOrganizations() { forgetCount += 1 }
-        func fetchSubscription(organizationID: String?) async throws -> AnthropicSubscriptionSnapshot { throw error }
+        func fetchSubscription(organizationID: String?) async throws -> AnthropicSubscriptionSnapshot {
+            fetchCount += 1
+            throw error
+        }
         func startSession(organizationID: String?, model: String) async throws { throw error }
     }
 
@@ -1310,9 +1316,10 @@ import Testing
     let selections = MemoryOrganizationSelectionStore()
     private let usage = StubUsage()
     let api = StubReportFetcher(result: .success(makeReport(7)))
+    var signedIn = false
 
-    private func makeProvider(isSignedIn: @escaping () -> Bool?) -> ProviderViewModel {
-        let store = WebSessionCredentialStore(inner: inner, isSignedIn: isSignedIn, signOut: {})
+    private func makeProvider() -> ProviderViewModel {
+        let store = WebSessionCredentialStore(inner: inner, isSignedIn: { [unowned self] in signedIn }, signOut: {})
         let now = now
         return ProviderViewModel(
             descriptor: ProviderRegistry.descriptor(for: .anthropic),
@@ -1329,44 +1336,68 @@ import Testing
         selections.selections[.anthropic] = "org-a"
     }
 
-    @Test func cachedReportSurvivesLaunchWhileSignInStateIsUnknown() {
+    @Test func cachedReportSurvivesLaunchWhileTheSignInIsRememberedButNotYetRead() {
         seedCache()
-        let provider = makeProvider(isSignedIn: { nil })
+        signedIn = true
+        let provider = makeProvider()
 
         #expect(provider.subscription?.report == makeReport(42))
         #expect(provider.subscription?.status == .loading)
         #expect(cache.cached(provider: .anthropic, half: .subscription) != nil)
         #expect(selections.selections[.anthropic] == "org-a")
+        #expect(history.clearCount == 0)
+    }
+
+    @Test func aMacThatNeverSignedInIsNotSetUpAtLaunch() {
+        let provider = makeProvider()
+
+        #expect(provider.subscription?.status == .unconfigured)
+        #expect(!provider.isConfigured)
     }
 
     @Test func signedOutAtLaunchDropsWhatLaunchKept() async {
         seedCache()
-        var signedIn: Bool?
-        let provider = makeProvider(isSignedIn: { signedIn })
+        signedIn = true
+        let provider = makeProvider()
 
         signedIn = false
         await AppModel.claudeSignInKnown(false, usage: usage, provider: provider)
 
         #expect(provider.subscription?.status == .unconfigured)
+        #expect(!provider.isConfigured)
         #expect(cache.cached(provider: .anthropic, half: .subscription) == nil)
         #expect(selections.selections[.anthropic] == nil)
+        #expect(history.clearCount > 0)
     }
 
-    @Test func signedInAtLaunchKeepsTheChoiceAndCache() async {
+    @Test func signedInAtLaunchAsRememberedKeepsTheChoiceAndCache() async {
         seedCache()
-        let provider = makeProvider(isSignedIn: { true })
+        signedIn = true
+        let provider = makeProvider()
 
         await AppModel.claudeSignInKnown(true, usage: usage, provider: provider)
 
         #expect(usage.forgetCount == 0)
+        #expect(usage.fetchCount == 0)
         #expect(selections.selections[.anthropic] == "org-a")
         #expect(provider.subscription?.report == makeReport(42))
     }
 
+    @Test func signedInAtLaunchThoughNotRememberedFetches() async {
+        let provider = makeProvider()
+
+        signedIn = true
+        await AppModel.claudeSignInKnown(true, usage: usage, provider: provider)
+
+        #expect(usage.fetchCount == 1)
+        #expect(provider.subscription?.isConfigured == true)
+        #expect(provider.isConfigured)
+    }
+
     @Test func signOutClearsOrganizationAndReport() async {
         seedCache()
-        var signedIn: Bool? = true
-        let provider = makeProvider(isSignedIn: { signedIn })
+        signedIn = true
+        let provider = makeProvider()
         #expect(provider.subscription?.report != nil)
 
         signedIn = false
@@ -1378,12 +1409,33 @@ import Testing
         #expect(selections.selections[.anthropic] == nil)
         #expect(usage.forgetCount == 1)
         #expect(cache.cached(provider: .anthropic, half: .subscription) == nil)
+        #expect(history.clearCount > 0)
+    }
+
+    @Test func anAccountChangeForgetsTheOldAccountAndFetchesTheNewOne() async {
+        seedCache()
+        signedIn = true
+        let provider = makeProvider()
+
+        signedIn = false
+        await AppModel.claudeSignInChanged(usage: usage, provider: provider)
+        selections.selections[.anthropic] = "org-stale"
+        signedIn = true
+        await AppModel.claudeSignInChanged(usage: usage, provider: provider)
+
+        #expect(usage.forgetCount == 2)
+        #expect(usage.fetchCount == 1)
+        #expect(selections.selections[.anthropic] == nil)
+        #expect(cache.cached(provider: .anthropic, half: .subscription) == nil)
+        #expect(provider.subscription?.report == nil)
+        #expect(provider.subscription?.status == .expired)
     }
 
     @Test func webSessionUnauthorizedKeepsLastReport() async {
         seedCache()
+        signedIn = true
         inner.values[CredentialKey(provider: .anthropic, fieldID: "admin-key")] = "sk-admin"
-        let provider = makeProvider(isSignedIn: { true })
+        let provider = makeProvider()
         await provider.refresh(.api, manual: true)
         let apiStatus = provider.api?.status
 
