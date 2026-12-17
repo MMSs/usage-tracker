@@ -247,7 +247,7 @@ struct HalfView: View {
     private func statusView(_ status: MenuBarStatus) -> some View {
         HStack(spacing: 4) {
             switch status {
-            case .chooseOrganization:
+            case .chooseOrganization, .signIn:
                 Image(systemName: "key.fill")
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(palette.foreground)

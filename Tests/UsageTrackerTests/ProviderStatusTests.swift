@@ -57,4 +57,10 @@ import Testing
         #expect(ProviderStatus.make(configured: true, statuses: [.ready], planName: "Pro") == ProviderStatus(text: "Connected · Pro", tone: .good))
         #expect(ProviderStatus.make(configured: true, statuses: [.ready, .unconfigured], planName: nil) == ProviderStatus(text: "Connected", tone: .good))
     }
+
+@Suite struct ProviderStatusSignInTests {
+    @Test func aMissingSignInSaysSo() {
+        #expect(ProviderStatus.make(configured: true, statuses: [.needsSignIn], planName: nil) == ProviderStatus(text: "Sign in required", tone: .neutral))
+    }
+}
 }

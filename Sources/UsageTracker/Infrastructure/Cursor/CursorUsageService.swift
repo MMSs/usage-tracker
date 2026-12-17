@@ -2,60 +2,61 @@ import Foundation
 
 @MainActor
 protocol UsageFetching {
-    func fetchUsage(token: String) async throws -> CursorUsageResponse
+    func fetchUsage() async throws -> CursorUsageResponse
 }
 
 @MainActor
 protocol DailySpendFetching {
-    func fetchDailySpend(token: String, periodStart: Date, periodEnd: Date) async throws -> DailySpendResponse
+    func fetchDailySpend(periodStart: Date, periodEnd: Date) async throws -> DailySpendResponse
     /// When the user joined the team; nothing earlier can have data.
-    func membershipStart(token: String) async throws -> Date?
+    func membershipStart() async throws -> Date?
+    /// Forgets the team and user, for a sign-out or an account change.
+    func forgetIdentity()
 }
 
+/// Reads cursor.com through the signed-in web session, which carries the
+/// cookie itself.
 final class CursorUsageService: UsageFetching, DailySpendFetching {
-    private static let endpoint = URL(string: "https://cursor.com/api/usage-summary")!
+    private static let baseURL = "https://cursor.com/api"
 
-    private let client: HTTPClient
+    private let web: WebRequesting
 
-    init(client: HTTPClient = URLSessionHTTPClient()) {
-        self.client = client
+    init(web: WebRequesting) {
+        self.web = web
     }
 
     private var identity: Identity?
 
-    func fetchUsage(token: String) async throws -> CursorUsageResponse {
-        var request = URLRequest(url: Self.endpoint)
-        request.httpMethod = "GET"
-        request.setValue(
-            "WorkosCursorSessionToken=\(token)",
-            forHTTPHeaderField: "Cookie"
-        )
-
-        let data = try await send(request)
+    func fetchUsage() async throws -> CursorUsageResponse {
+        let data = try await send(WebRequest(path: "usage-summary", method: "GET", body: nil, accept: "application/json"))
 
         return try HTTPResponseHandler.decode(CursorUsageResponse.self, from: data, dates: .iso8601)
     }
 
-    func membershipStart(token: String) async throws -> Date? {
-        try await resolveIdentity(token: token).membershipStart
+    func forgetIdentity() {
+        identity = nil
     }
 
-    func fetchDailySpend(token: String, periodStart: Date, periodEnd: Date) async throws -> DailySpendResponse {
+    func membershipStart() async throws -> Date? {
+        try await resolveIdentity().membershipStart
+    }
+
+    func fetchDailySpend(periodStart: Date, periodEnd: Date) async throws -> DailySpendResponse {
         let calendar = Calendar.current
         let startMs = CursorDayConversion.apiMilliseconds(forLocalDay: periodStart, calendar: calendar)
         let endMs = CursorDayConversion.apiMilliseconds(forLocalDay: periodEnd, calendar: calendar) - 1
 
         do {
-            return try await requestDailySpend(token: token, startMs: startMs, endMs: endMs)
+            return try await requestDailySpend(startMs: startMs, endMs: endMs)
         } catch FetchError.httpStatus, FetchError.decoding {
             // Cached identifiers may be stale; resolve them once more.
             identity = nil
-            return try await requestDailySpend(token: token, startMs: startMs, endMs: endMs)
+            return try await requestDailySpend(startMs: startMs, endMs: endMs)
         }
     }
 
-    private func requestDailySpend(token: String, startMs: Int64, endMs: Int64) async throws -> DailySpendResponse {
-        let ids = try await resolveIdentity(token: token)
+    private func requestDailySpend(startMs: Int64, endMs: Int64) async throws -> DailySpendResponse {
+        let ids = try await resolveIdentity()
         var body: [String: Any] = [
             "periodStartMs": startMs,
             "periodEndMs": endMs,
@@ -67,19 +68,19 @@ final class CursorUsageService: UsageFetching, DailySpendFetching {
             body["teamId"] = team.teamId
             body["userId"] = team.userId
         }
-        let data = try await send(post("get-daily-spend-by-category", token: token, body: body))
+        let data = try await send(post("get-daily-spend-by-category", body: body))
 
         return try decode(DailySpendResponse.self, from: data)
     }
 
-    private func resolveIdentity(token: String) async throws -> Identity {
+    private func resolveIdentity() async throws -> Identity {
         if let identity {
             return identity
         }
 
         let organizations = try decode(
             OrganizationsResponse.self,
-            from: try await send(post("get-user-organizations", token: token, body: [:]))
+            from: try await send(post("get-user-organizations", body: [:]))
         )
 
         guard let firstTeam = organizations.organizations?.first?.teams?.first else {
@@ -93,7 +94,7 @@ final class CursorUsageService: UsageFetching, DailySpendFetching {
 
         let team = try decode(
             TeamResponse.self,
-            from: try await send(post("team", token: token, body: ["teamId": teamId]))
+            from: try await send(post("team", body: ["teamId": teamId]))
         )
         let resolved = Identity(
             team: .init(teamId: teamId, userId: team.userId),
@@ -106,20 +107,30 @@ final class CursorUsageService: UsageFetching, DailySpendFetching {
         return resolved
     }
 
-    private func post(_ path: String, token: String, body: [String: Any]) throws -> URLRequest {
-        var request = URLRequest(url: URL(string: "https://cursor.com/api/dashboard/\(path)")!)
-        request.httpMethod = "POST"
-        request.setValue("WorkosCursorSessionToken=\(token)", forHTTPHeaderField: "Cookie")
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue("https://cursor.com", forHTTPHeaderField: "Origin")
-        request.setValue("https://cursor.com/dashboard", forHTTPHeaderField: "Referer")
-        request.httpBody = try JSONSerialization.data(withJSONObject: body)
-
-        return request
+    private func post(_ path: String, body: [String: Any]) throws -> WebRequest {
+        WebRequest(
+            path: "dashboard/\(path)",
+            method: "POST",
+            body: try JSONSerialization.data(withJSONObject: body),
+            accept: "application/json"
+        )
     }
 
-    private func send(_ request: URLRequest) async throws -> Data {
-        try await HTTPResponseHandler.data(for: request, client: client)
+    private func send(_ request: WebRequest) async throws -> Data {
+        let endpoint = LogFormat.endpoint(URL(string: "\(Self.baseURL)/\(request.path)"))
+        let start = ContinuousClock.now
+        let response = try await web.send(request)
+        let milliseconds = Int((ContinuousClock.now - start) / .milliseconds(1))
+
+        return try HTTPResponseHandler.check(
+            status: response.status,
+            contentType: response.contentType,
+            data: response.data,
+            method: request.method,
+            endpoint: endpoint,
+            retryAfter: response.retryAfter,
+            milliseconds: milliseconds
+        )
     }
 
     private func decode<T: Decodable>(_ type: T.Type, from data: Data) throws -> T {

@@ -52,27 +52,24 @@ then Set up to open Settings, or open the app a second time from Applications
 or Spotlight while it is running. Once a provider is configured it gets its own menu bar item;
 unconfigured providers show nothing.
 
-Paste the value of the `WorkosCursorSessionToken` cookie into the field. The
-help button beside the field explains where to find it in your browser. The
-value saves shortly after you stop typing, and only to the login Keychain.
-Afterwards the field shows the first and last few characters of the saved
-value so you can tell which one is in use; paste over it to replace it.
+Click Sign in on the Cursor account row to sign in to cursor.com in a window
+inside the app. If Google or GitHub sign-in doesn't work there, use your email
+instead. Each Mac signs in on its own: nothing is stored in Keychain or synced.
+Sign out from the same row.
 
 ## Setting up Anthropic
 
-The Anthropic tab takes two independent credentials. Each one switches on its
-own half, and each half has its own Enabled switch on the tab.
+The Anthropic tab has two independent halves. Each one switches on its own
+half, and each half has its own Enabled switch on the tab.
 
-- Session key: the value of the `sessionKey` cookie from claude.ai (it starts
-  with `sk-ant-sid01-`). It shows your subscription meters: the 5-hour
-  Session and the Weekly window, plus the per-model weekly rows, each with its
-  reset time. In the menu bar they appear as `S` and `W`. Sign in to
-  [claude.ai](https://claude.ai) in Chrome, press Option-Command-I, open
-  Application, Cookies, claude.ai, and copy the value. Signing out of claude.ai
-  in that browser invalidates the key. When the key belongs to more than one
-  organization, an Organization picker appears under it; plan usage is not
-  fetched until you choose one. Removing or replacing the key forgets the
-  choice.
+- Claude account: click Sign in to sign in to claude.ai in a window inside the
+  app. If Google sign-in doesn't work there, use your email instead. Each Mac
+  signs in on its own: nothing is stored in Keychain or synced. It shows your
+  subscription meters: the 5-hour Session and the Weekly window, plus the
+  per-model weekly rows, each with its reset time. In the menu bar they appear
+  as `S` and `W`. When the account belongs to more than one organization, an
+  Organization picker appears under it; plan usage is not fetched until you
+  choose one. Signing out forgets the choice.
 - Admin key: an `sk-ant-admin...` key from
   [console.anthropic.com](https://console.anthropic.com/settings/admin-keys)
   (Settings, Admin keys). It shows API spend and a daily cost chart, with an
@@ -81,33 +78,28 @@ own half, and each half has its own Enabled switch on the tab.
   models.
 
 Without an Admin key, or with API usage switched off, only the subscription
-meters appear. Both values save shortly after you stop typing, and only to the
-login Keychain.
+meters appear. The Admin key saves shortly after you stop typing, and only to
+the login Keychain.
 
 ## Setting up OpenAI
 
 The OpenAI tab takes two independent credentials. Each one switches on its
 own half, and each half has its own Enabled switch on the tab.
 
-- Codex auth.json: the contents of `~/.codex/auth.json`. Run `codex login` if
-  you have not already, then `cat ~/.codex/auth.json | pbcopy` and paste it
-  into the field. It shows your Codex subscription meters: the Session and
-  Weekly windows, each with its reset time, plus your plan name and a Credits
-  row when credits have been granted. In the menu bar they appear as `S` and
-  `W`.
+- ChatGPT account: click Sign in to sign in to chatgpt.com in a window inside
+  the app. If Google, Apple or Microsoft sign-in doesn't work there, use your
+  email instead. Each Mac signs in on its own: nothing is stored in Keychain or
+  synced. It shows your Codex subscription meters: the Session and Weekly
+  windows, each with its reset time, plus your plan name and a Credits row when
+  credits have been granted. In the menu bar they appear as `S` and `W`.
 - Admin key: an `sk-admin-...` key from
   [platform.openai.com](https://platform.openai.com/settings/organization/admin-keys)
   (Settings, Organization, Admin keys). It shows API spend and a daily cost
   chart, with an optional monthly API budget that drives the ring and pacing.
 
-The app refreshes the pasted Codex token when it expires and keeps the renewed
-token only in Keychain. Codex CLI and the app each hold their own copy of the
-token, so when one refreshes it the other's copy can stop working. If Codex
-asks you to log in again, or the OpenAI item shows `Expired`, run
-`codex login` and paste the new `auth.json` over the saved one.
-
-Both values save shortly after you stop typing, and only to the login
-Keychain.
+Without an Admin key, or with API usage switched off, only the subscription
+meters appear. The Admin key saves shortly after you stop typing, and only to
+the login Keychain.
 
 ## Popover
 
@@ -205,10 +197,13 @@ it never posts while the Mac is offline.
 
 Anthropic and OpenAI subscription windows last 5 hours and begin with your
 first message. While the session is not running, the popover's Limits section
-shows a Start session button. It sends the one-word message `ping` with the
-cheapest model to begin the window, then refreshes. Anthropic creates a
-claude.ai chat, sends the message, and deletes the chat; OpenAI makes one Codex
-request.
+shows a Start session button. It sends the one-word message `ping` to begin
+the window, then refreshes. Anthropic creates a claude.ai chat, sends the
+message with the cheapest model, and deletes the chat. OpenAI sends the message
+in a ChatGPT Temporary chat, through the signed-in chatgpt.com page, and waits
+for the reply. If chatgpt.com asks to verify you're human, the start fails
+rather than working around it; if the page has changed, auto-start pauses until
+the app is updated (after two starts in a row find it changed).
 
 Auto-start sessions, in the Schedule section of the provider's Subscription
 tab, does the same as soon as the previous window ends. It is off by default, runs at most once per 10
@@ -217,15 +212,14 @@ and never while the credential is expired or erroring or the Subscription half
 is switched off. After three starts in a row that leave the session closed, it
 pauses until a refresh sees the session open; Start session still works.
 
-The default models are `claude-haiku-5-5` for Anthropic and `gpt-6-luna` for
-OpenAI. To use another model, set it and relaunch the app:
+The Anthropic start uses `claude-haiku-5-5`. To use another model, set it and
+relaunch the app:
 
 ```zsh
-defaults write com.mohabsam.usage-tracker sessionStart.model.openai <model id>
+defaults write com.mohabsam.usage-tracker sessionStart.model.anthropic <model id>
 ```
 
-Use `sessionStart.model.anthropic` for Anthropic, and `defaults delete` on the
-same key to restore the default. If claude.ai refuses its model, the app
+Use `defaults delete` on the same key to restore the default. If claude.ai refuses its model, the app
 retries once without naming one.
 
 ## Open at login
@@ -276,8 +270,9 @@ credential for Keychain access, because they are signed differently. Click
 ## Privacy
 
 Usage Tracker reads usage and spend from Cursor, Anthropic, and OpenAI using
-the credentials you paste. Session start, manual or auto, is the one thing that
-sends a real message (`ping`) on your account. Nothing else is sent.
+your in-app sign-ins and the admin keys you paste. Session start, manual or
+auto, is the one thing that sends a real message (`ping`) on your account.
+Nothing else is sent.
 
 Checking for updates fetches the update feed from github.com; it sends nothing
 about you or your usage.
@@ -286,12 +281,12 @@ about you or your usage.
 
 The admin keys use each provider's official API. The subscription meters do
 not: they read the private endpoints behind the Cursor dashboard, claude.ai
-and Codex, signed in with the cookie or token you paste. Those endpoints are
+and ChatGPT, signed in through the app's sign-in window. Those endpoints are
 undocumented, can change without notice, and may not be allowed by the
 provider's terms of service. Session start goes further and sends a real
 message on your account. A provider could limit or suspend an account used
 this way. Decide whether that risk is acceptable for your account before you
-paste a session credential or turn on session start.
+sign in or turn on session start.
 
 Usage Tracker is provided as is, without warranty of any kind, under the MIT
 License.
@@ -322,17 +317,18 @@ under the MIT License. Its full license text ships inside the app at
 2. In **System Settings > General > Login Items & Extensions**, remove Usage
    Tracker from the login items list.
 3. Delete `/Applications/Usage Tracker.app`.
-4. Delete the stored credentials from the login Keychain:
+4. Sign out of Cursor, Claude and ChatGPT in Settings, then delete the stored
+   credentials from the login Keychain:
 
 ```zsh
 security delete-generic-password \
   -s "com.mohabsam.usage-tracker" \
-  -a "cursor-session-token"
+  -a "anthropic-admin-key"
 ```
 
-Repeat with `-a "anthropic-session-key"` and `-a "anthropic-admin-key"` for the
-Anthropic credentials, and with `-a "openai-auth-json"` and
-`-a "openai-admin-key"` for the OpenAI ones.
+Cursor, Claude and ChatGPT sign-ins keep nothing in Keychain; signing out of
+each removes its cookies. Repeat with `-a "openai-admin-key"` for the OpenAI
+one.
 
 Builds before the rename used the identifier `com.mohab.usage-tracker`. The
 first launch of a newer build moves their credentials and settings over.

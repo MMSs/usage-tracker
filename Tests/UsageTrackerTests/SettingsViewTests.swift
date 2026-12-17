@@ -1,3 +1,4 @@
+import Foundation
 import CoreGraphics
 import Testing
 @testable import UsageTracker
@@ -46,8 +47,8 @@ import Testing
         let cursor = ProviderRegistry.descriptor(for: .cursor)
         let anthropic = ProviderRegistry.descriptor(for: .anthropic)
 
-        #expect(SettingsHelp.fieldID(for: cursor, helpProvider: .cursor) == "session-token")
-        #expect(SettingsHelp.fieldID(for: anthropic, helpProvider: .anthropic) == "session-key")
+        #expect(SettingsHelp.fieldID(for: cursor, helpProvider: .cursor) == "cursor-sign-in")
+        #expect(SettingsHelp.fieldID(for: anthropic, helpProvider: .anthropic) == "claude-sign-in")
         #expect(SettingsHelp.fieldID(for: cursor, helpProvider: nil) == nil)
         #expect(SettingsHelp.fieldID(for: anthropic, helpProvider: .cursor) == nil)
     }
@@ -85,8 +86,8 @@ import Testing
         let cursor = ProviderRegistry.descriptor(for: .cursor)
         let anthropic = ProviderRegistry.descriptor(for: .anthropic)
 
-        #expect(ProviderSettingsTab.holding(fieldID: "session-token", in: cursor) == .subscription)
-        #expect(ProviderSettingsTab.holding(fieldID: "session-key", in: anthropic) == .subscription)
+        #expect(ProviderSettingsTab.holding(fieldID: "cursor-sign-in", in: cursor) == .subscription)
+        #expect(ProviderSettingsTab.holding(fieldID: "claude-sign-in", in: anthropic) == .subscription)
         #expect(ProviderSettingsTab.holding(fieldID: "admin-key", in: anthropic) == .api)
         #expect(ProviderSettingsTab.holding(fieldID: "api-budget", in: anthropic) == .api)
         #expect(ProviderSettingsTab.holding(fieldID: "admin-key", in: cursor) == nil)
@@ -179,7 +180,7 @@ import Testing
     @Test func generalPreviewShowsEveryEnabledConfiguredProviderLeftToRightAsOnScreen() {
         let model = makeModel(configured: [
             CredentialKey(provider: .openai, fieldID: "admin-key"),
-            CredentialKey(provider: .cursor, fieldID: "session-token"),
+            CredentialKey(provider: .cursor, fieldID: "cursor-sign-in"),
         ])
 
         #expect(model.insertedProviders == [.cursor, .openai])
@@ -201,7 +202,7 @@ import Testing
     @Test func generalListsTheItemsWithACustomAppearanceInPreviewOrder() {
         let model = makeModel(configured: [
             CredentialKey(provider: .openai, fieldID: "admin-key"),
-            CredentialKey(provider: .cursor, fieldID: "session-token"),
+            CredentialKey(provider: .cursor, fieldID: "cursor-sign-in"),
         ])
         #expect(GeneralSettingsView.customAppearanceProviders(in: model).isEmpty)
 
@@ -216,7 +217,7 @@ import Testing
     }
 
     @Test func usingTheDefaultsSwitchesOnlyTheCustomAppearanceOff() {
-        let model = makeModel(configured: [CredentialKey(provider: .cursor, fieldID: "session-token")])
+        let model = makeModel(configured: [CredentialKey(provider: .cursor, fieldID: "cursor-sign-in")])
         var settings = model.settings(for: .cursor)
         settings.appearanceOverride = model.globalAppearance
         settings.setRefreshInterval(.tenMinutes, for: .subscription)
@@ -229,7 +230,7 @@ import Testing
     }
 
     @Test func switchingTheCustomAppearanceBackOnRestoresIt() {
-        let model = makeModel(configured: [CredentialKey(provider: .cursor, fieldID: "session-token")])
+        let model = makeModel(configured: [CredentialKey(provider: .cursor, fieldID: "cursor-sign-in")])
         var custom = model.globalAppearance
         custom.colored.toggle()
         var settings = model.settings(for: .cursor)
@@ -325,4 +326,209 @@ import Testing
         #expect(SettingsHelp.tab(for: anthropic, helpProvider: .anthropic) == .subscription)
         #expect(SettingsHelp.tab(for: apiOnly, helpProvider: .cursor) == nil)
     }
+}
+
+@Suite @MainActor struct WebSignInSettingsTests {
+    private var signInField: CredentialField {
+        ProviderRegistry.descriptor(for: .anthropic).fields.first { $0.id == "claude-sign-in" }!
+    }
+
+    @Test func webSignInFieldShowsSignInRowNotTextField() {
+        let admin = ProviderRegistry.descriptor(for: .anthropic).fields.first { $0.id == "admin-key" }!
+
+        #expect(CredentialFieldPresentation.of(signInField) == .signIn)
+        #expect(CredentialFieldPresentation.of(admin) == .textField)
+    }
+
+    @Test func webSignInStorageNoteIsLocal() {
+        let anthropic = ProviderRegistry.descriptor(for: .anthropic)
+
+        #expect(CredentialStorageNote.signsInOnTheWeb(anthropic.subscriptionFields))
+        #expect(!CredentialStorageNote.signsInOnTheWeb(anthropic.apiFields))
+        #expect(CredentialStorageNote.signsInOnTheWeb(ProviderRegistry.descriptor(for: .cursor).fields))
+        #expect(CredentialStorageNote.webSignInText == "Signed in on this Mac only.")
+    }
+
+    @Test func signInRowFollowsTheSignInAndAnExpiredHalf() {
+        #expect(WebSignInRowState.of(signedIn: false, status: .unconfigured) == .signedOut)
+        #expect(WebSignInRowState.of(signedIn: true, status: .ready) == .signedIn)
+        #expect(WebSignInRowState.of(signedIn: true, status: .expired) == .signInAgain)
+        #expect(WebSignInRowState.signInTitle(for: .claude) == "Sign in to Claude…")
+        #expect(WebSignInRowState.signInAgainTitle == "Sign in again…")
+    }
+
+    @Test func theExpiredStateOffersSignOutNextToSignInAgain() {
+        #expect(WebSignInRowState.signInAgain.buttons == [.signOut, .signInAgain])
+        #expect(WebSignInRowState.signedOut.buttons == [.signIn])
+        #expect(WebSignInRowState.signedIn.buttons == [.signOut])
+        #expect(WebSignInRowState.Action.signOut.title(for: .claude) == "Sign out")
+    }
+
+    @Test func signingInFromExpiredSignsOutFirstAndOpensOnceSignedOutIsSeen() async {
+        var signOuts = 0
+        // The grace period stands in for the cookie read that follows the sign-out.
+        let duringGrace = GraceHook()
+        let flow = WebSignInFlow(grace: { duringGrace.run() }) { signOuts += 1 }
+        duringGrace.run = { [flow] in
+            #expect(signOuts == 1)
+            #expect(flow.isSigningOut)
+            #expect(!flow.showsSheet)
+            flow.observe(signedIn: true)
+            #expect(!flow.showsSheet)
+            flow.observe(signedIn: false)
+        }
+
+        flow.signIn(from: .signInAgain, signedIn: true)
+        #expect(flow.isSigningOut)
+        #expect(!flow.showsSheet)
+        await flow.signOutTask?.value
+
+        #expect(signOuts == 1)
+        #expect(flow.showsSheet)
+        #expect(!flow.isSigningOut)
+        #expect(!flow.signOutFailed)
+    }
+
+    @Test func signingInWhileSignedOutOpensAtOnce() async {
+        var signOuts = 0
+        let flow = WebSignInFlow { signOuts += 1 }
+
+        flow.signIn(from: .signedOut, signedIn: false)
+        #expect(flow.showsSheet)
+        flow.showsSheet = false
+        flow.signIn(from: .signInAgain, signedIn: false)
+        #expect(flow.showsSheet)
+        #expect(signOuts == 0)
+    }
+
+    @Test func signOutStaysBusyUntilSignedOutIsSeen() async {
+        let duringGrace = GraceHook()
+        let flow = WebSignInFlow(grace: { duringGrace.run() }) {}
+        duringGrace.run = { [flow] in
+            #expect(flow.isSigningOut)
+            flow.observe(signedIn: false)
+        }
+
+        flow.signOutTapped()
+        #expect(flow.isSigningOut)
+        await flow.signOutTask?.value
+
+        #expect(!flow.isSigningOut)
+        #expect(!flow.showsSheet)
+        #expect(!flow.signOutFailed)
+    }
+
+    @Test func aSignOutThatLeavesTheCookieGivesTheButtonsBackWithAMessage() async {
+        let flow = WebSignInFlow(grace: {}) {}
+
+        flow.signIn(from: .signInAgain, signedIn: true)
+        #expect(flow.isSigningOut)
+        await flow.signOutTask?.value
+
+        #expect(!flow.isSigningOut)
+        #expect(flow.signOutFailed)
+        #expect(!flow.showsSheet)
+        // A late signed-out read no longer opens the sheet.
+        flow.observe(signedIn: false)
+        #expect(!flow.showsSheet)
+
+        flow.signOutTapped()
+        #expect(!flow.signOutFailed)
+    }
+
+    @Test func aLateSignedOutReadClearsTheFailureMessage() async {
+        let flow = WebSignInFlow(grace: {}) {}
+
+        flow.signOutTapped()
+        await flow.signOutTask?.value
+        #expect(flow.signOutFailed)
+
+        flow.observe(signedIn: false)
+        #expect(!flow.signOutFailed)
+        #expect(!flow.showsSheet)
+    }
+
+    @Test func aBlankPopupIsNotLoaded() {
+        #expect(!WebSignInWebView.Coordinator.loadsInPlace(nil))
+        #expect(!WebSignInWebView.Coordinator.loadsInPlace(URL(string: "about:blank")))
+        #expect(WebSignInWebView.Coordinator.loadsInPlace(URL(string: "https://accounts.google.com/o/oauth2/auth")))
+    }
+
+    @Test func signInCompletesOnceClaudeLeavesTheLoginScreenWithACookie() {
+        func done(_ url: String?, _ signedIn: Bool = true) -> Bool {
+            WebSignInSheet.isSignInComplete(url: url.flatMap { URL(string: $0) }, signedIn: signedIn, site: .claude)
+        }
+
+        #expect(done("https://claude.ai/new"))
+        #expect(done("https://claude.ai/"))
+        #expect(!done("https://claude.ai/new", false))
+        #expect(!done("https://claude.ai/login"))
+        #expect(!done("https://claude.ai/login?returnTo=%2F"))
+        #expect(!done("https://claude.ai/magic-link#abc"))
+        #expect(!done("https://accounts.google.com/o/oauth2/auth"))
+        #expect(!done(nil))
+    }
+
+    @Test func signInHelpOffersEmailOnlyAsTheFallback() {
+        #expect(signInField.helpSteps == ["If Google sign-in doesn't work here, sign in with your email instead."])
+        #expect(WebSignInSheet.note == "If Google sign-in doesn't work, use your email instead.")
+    }
+
+    @Test func signInRowUsesSiteName() {
+        #expect(WebSignInRowState.Action.signIn.title(for: .cursor) == "Sign in to Cursor…")
+        #expect(WebSignInRowState.Action.signIn.title(for: .chatGPT) == "Sign in to ChatGPT…")
+        #expect(WebSignInRowState.Action.signInAgain.title(for: .cursor) == "Sign in again…")
+        #expect(WebSignInFlow.signOutFailedText == "Couldn't sign out. Try again.")
+    }
+
+    @Test func signInCompletesOnTheSitesOwnPagesOnly() {
+        func done(_ url: String, _ site: WebSite) -> Bool {
+            WebSignInSheet.isSignInComplete(url: URL(string: url), signedIn: true, site: site)
+        }
+
+        #expect(done("https://cursor.com/dashboard", .cursor))
+        #expect(!done("https://cursor.com/sign-in", .cursor))
+        #expect(!done("https://claude.ai/new", .cursor))
+        #expect(done("https://chatgpt.com/", .chatGPT))
+        #expect(!done("https://chatgpt.com/auth/login", .chatGPT))
+    }
+
+    @Test func cursorSignInDoneOnlyBackOnCursorDotCom() {
+        func done(_ url: String?) -> Bool {
+            WebSignInSheet.isSignInComplete(url: url.flatMap { URL(string: $0) }, signedIn: true, site: .cursor)
+        }
+
+        #expect(!done("https://authenticator.cursor.sh/?client_id=abc"))
+        #expect(!done("https://authenticator.cursor.sh/sign-up"))
+        #expect(!done("https://cursor.com/sign-in"))
+        #expect(done("https://cursor.com/dashboard"))
+        #expect(done("https://www.cursor.com/dashboard/usage"))
+        #expect(!done(nil))
+    }
+
+    @Test(arguments: [Provider.anthropic, .openai])
+    func syncCopyKeepsThePlanOnEachMac(provider: Provider) {
+        let shared = ProviderSyncRows.footer(shares: true, reason: nil, provider: provider)
+        let general = SyncSection.footer(choices: SyncChoices(sharedProviders: [provider]), status: .upToDate(.now), reason: nil)
+
+        let name = ProviderRegistry.descriptor(for: provider).displayName
+        #expect(shared == "API key and API usage sync across your Macs through iCloud.")
+        #expect(ProviderSyncRows.footer(shares: false, reason: nil, provider: provider) == "API key and API usage stay on this Mac.")
+        #expect(general.hasPrefix("Syncs \(name) API usage across your Macs through iCloud."))
+    }
+
+    @Test func cursorHasNoSyncSection() {
+        let cursor = ProviderRegistry.descriptor(for: .cursor)
+
+        #expect(cursor.shareableHalves.isEmpty)
+        #expect(!ProviderSettingsTab.menuBar.sections(for: cursor).contains(ProviderSyncSection.title))
+        #expect(ProviderSettingsTab.menuBar.sections(for: ProviderRegistry.descriptor(for: .openai)).contains(ProviderSyncSection.title))
+        #expect(ProviderRegistry.descriptor(for: .openai).shareableHalves == [.api])
+    }
+}
+
+/// What the injected grace period runs, set after the flow it belongs to exists.
+@MainActor
+private final class GraceHook {
+    var run: () -> Void = {}
 }

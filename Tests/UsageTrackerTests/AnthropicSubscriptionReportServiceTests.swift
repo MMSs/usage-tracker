@@ -7,20 +7,25 @@ struct AnthropicSubscriptionReportServiceTests {
     private final class StubFetcher: AnthropicUsageFetching {
         let snapshot: AnthropicSubscriptionSnapshot
         var error: FetchError?
-        var listed: [String: [AnthropicOrganizationsResponse.Organization]] = [:]
-        private(set) var sessionKeys: [String] = []
+        var listed: [AnthropicOrganizationsResponse.Organization] = []
+        private(set) var fetchCount = 0
+        private(set) var forgetCount = 0
         private(set) var organizationIDs: [String?] = []
 
         init(snapshot: AnthropicSubscriptionSnapshot) {
             self.snapshot = snapshot
         }
 
-        func organizations(sessionKey: String) -> [AnthropicOrganizationsResponse.Organization] {
-            listed[sessionKey] ?? []
+        func organizations() -> [AnthropicOrganizationsResponse.Organization] {
+            listed
         }
 
-        func fetchSubscription(sessionKey: String, organizationID: String?) async throws -> AnthropicSubscriptionSnapshot {
-            sessionKeys.append(sessionKey)
+        func forgetOrganizations() {
+            forgetCount += 1
+        }
+
+        func fetchSubscription(organizationID: String?) async throws -> AnthropicSubscriptionSnapshot {
+            fetchCount += 1
             organizationIDs.append(organizationID)
             if let error {
                 throw error
@@ -28,10 +33,10 @@ struct AnthropicSubscriptionReportServiceTests {
             return snapshot
         }
 
-        private(set) var started: [(sessionKey: String, organizationID: String?, model: String)] = []
+        private(set) var started: [(organizationID: String?, model: String)] = []
 
-        func startSession(sessionKey: String, organizationID: String?, model: String) async throws {
-            started.append((sessionKey, organizationID, model))
+        func startSession(organizationID: String?, model: String) async throws {
+            started.append((organizationID, model))
         }
     }
 
@@ -58,14 +63,15 @@ struct AnthropicSubscriptionReportServiceTests {
         .init(uuid: "org-b", name: nil),
     ]
 
-    @Test func missingSessionKeyIsUnauthorized() async {
+    @Test func noStoredCredentialIsNeededToFetch() async throws {
         let fetcher = StubFetcher(snapshot: snapshot)
         let service = makeService(fetcher)
 
-        await #expect(throws: FetchError.unauthorized) {
-            try await service.fetchReport(credentials: [:], today: Date())
-        }
-        #expect(fetcher.sessionKeys.isEmpty)
+        let today = Date()
+        let report = try await service.fetchReport(credentials: [:], today: today)
+
+        #expect(report == AnthropicReportMapper.subscription(snapshot, now: today))
+        #expect(fetcher.fetchCount == 1)
     }
 
     @Test func reportComesFromTheMapper() async throws {
@@ -73,10 +79,10 @@ struct AnthropicSubscriptionReportServiceTests {
         let service = makeService(fetcher)
 
         let today = Date()
-        let report = try await service.fetchReport(credentials: ["session-key": "k"], today: today)
+        let report = try await service.fetchReport(credentials: [:], today: today)
 
         #expect(report == AnthropicReportMapper.subscription(snapshot, now: today))
-        #expect(fetcher.sessionKeys == ["k"])
+        #expect(fetcher.fetchCount == 1)
         #expect(fetcher.organizationIDs == [nil])
     }
 
@@ -85,7 +91,7 @@ struct AnthropicSubscriptionReportServiceTests {
         selections.selections[.anthropic] = "org-b"
         let service = makeService(fetcher)
 
-        _ = try await service.fetchReport(credentials: ["session-key": "k"], today: Date())
+        _ = try await service.fetchReport(credentials: [:], today: Date())
 
         #expect(service.selectedOrganizationID == "org-b")
         #expect(fetcher.organizationIDs == ["org-b"])
@@ -96,33 +102,22 @@ struct AnthropicSubscriptionReportServiceTests {
         selections.selections[.anthropic] = "org-b"
         let service = makeService(fetcher)
 
-        try await service.startSession(credentials: ["session-key": "k"])
+        try await service.startSession(credentials: [:])
 
         #expect(fetcher.started.count == 1)
-        #expect(fetcher.started.first?.sessionKey == "k")
         #expect(fetcher.started.first?.organizationID == "org-b")
         #expect(fetcher.started.first?.model == "test-model")
     }
 
-    @Test func startWithoutASessionKeyIsUnauthorized() async {
+    @Test func organizationsListedAreKnownEvenWhenAChoiceIsNeeded() async {
         let fetcher = StubFetcher(snapshot: snapshot)
-        let service = makeService(fetcher)
-
-        await #expect(throws: FetchError.unauthorized) {
-            try await service.startSession(credentials: [:])
-        }
-        #expect(fetcher.started.isEmpty)
-    }
-
-    @Test func organizationsListedForTheKeyAreKnownEvenWhenAChoiceIsNeeded() async {
-        let fetcher = StubFetcher(snapshot: snapshot)
-        fetcher.listed = ["k": Self.listed, "other": [.init(uuid: "org-z")]]
+        fetcher.listed = Self.listed
         fetcher.error = .needsOrganizationChoice
         let service = makeService(fetcher)
         #expect(service.organizations.isEmpty)
 
         await #expect(throws: FetchError.needsOrganizationChoice) {
-            try await service.fetchReport(credentials: ["session-key": "k"], today: Date())
+            try await service.fetchReport(credentials: [:], today: Date())
         }
 
         #expect(service.organizations == [
@@ -133,22 +128,22 @@ struct AnthropicSubscriptionReportServiceTests {
 
     @Test func organizationsCarryAPlanOrAPIDetail() async throws {
         let fetcher = StubFetcher(snapshot: snapshot)
-        fetcher.listed = ["k": [
+        fetcher.listed = [
             .init(uuid: "chat", name: "sam's Organization", rateLimitTier: "default_claude_max_20x", capabilities: ["chat", "claude_max"]),
             .init(uuid: "console", name: "sam's Organization", capabilities: ["api"]),
-        ]]
+        ]
         let service = makeService(fetcher)
 
-        _ = try await service.fetchReport(credentials: ["session-key": "k"], today: Date())
+        _ = try await service.fetchReport(credentials: [:], today: Date())
 
         #expect(service.organizations.map(\.detail) == ["Ultra", "API"])
     }
 
     @Test func choosingStoresTheChoiceAndResettingForgetsItAndTheList() async throws {
         let fetcher = StubFetcher(snapshot: snapshot)
-        fetcher.listed = ["k": Self.listed]
+        fetcher.listed = Self.listed
         let service = makeService(fetcher)
-        _ = try await service.fetchReport(credentials: ["session-key": "k"], today: Date())
+        _ = try await service.fetchReport(credentials: [:], today: Date())
 
         service.selectOrganization("org-a")
         #expect(selections.selections[.anthropic] == "org-a")

@@ -19,8 +19,8 @@ protocol SessionModelStoring: AnyObject {
 /// Reads the model from defaults; the app never writes it, so a user who wants
 /// another model sets the key by hand.
 final class UserDefaultsSessionModelStore: SessionModelStoring {
-    /// The cheapest known model for each provider that can start a session.
-    static let defaultModels: [Provider: String] = [.anthropic: "claude-haiku-5-5", .openai: "gpt-6-luna"]
+    /// The cheapest known model for each provider whose session start names one.
+    static let defaultModels: [Provider: String] = [.anthropic: "claude-haiku-5-5"]
 
     private let defaults: UserDefaults
 

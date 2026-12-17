@@ -16,6 +16,11 @@ struct SyncChoices: Equatable, Sendable {
         self.sharedProviders = sharedProviders
     }
 
+    /// The registry's halves kept on each Mac.
+    static func registryLocalOnlyHalves(_ provider: Provider) -> Set<Half> {
+        ProviderRegistry.descriptor(for: provider).localOnlyHalves
+    }
+
     static let nothing = SyncChoices()
     static let everything = SyncChoices(sharesSettings: true, sharedProviders: Set(Provider.allCases))
 
@@ -24,6 +29,25 @@ struct SyncChoices: Equatable, Sendable {
 
     func sharesUsage(of provider: Provider) -> Bool {
         sharedProviders.contains(provider)
+    }
+
+    /// Whether the half's usage goes through iCloud: its provider is shared
+    /// and the half is not kept on each Mac. `localOnlyHalves` is the
+    /// registry's; only tests pass another.
+    func sharesUsage(
+        of target: RefreshTarget,
+        localOnlyHalves: (Provider) -> Set<Half> = registryLocalOnlyHalves
+    ) -> Bool {
+        sharesUsage(of: target.provider) && !localOnlyHalves(target.provider).contains(target.half)
+    }
+
+    /// Whether the provider's subscription-side history, organization choice
+    /// and session starts go through iCloud.
+    func sharesSubscriptionData(
+        of provider: Provider,
+        localOnlyHalves: (Provider) -> Set<Half> = registryLocalOnlyHalves
+    ) -> Bool {
+        sharesUsage(of: RefreshTarget(provider: provider, half: .subscription), localOnlyHalves: localOnlyHalves)
     }
 
     /// The single choice the app offered before providers were shared one by one.

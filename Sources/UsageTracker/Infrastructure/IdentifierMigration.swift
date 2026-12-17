@@ -18,11 +18,51 @@ struct IdentifierMigration {
     /// Launches that may retry a temporary Keychain failure before giving up.
     static let maxAttempts = 3
 
-    /// Every Keychain-backed field of every provider.
+    /// Every Keychain-backed field of every provider. A web sign-in keeps
+    /// nothing in Keychain, so neither this migration nor sync touches it.
     static let credentialKeys: [CredentialKey] = ProviderRegistry.all.flatMap { descriptor in
-        descriptor.fields.filter { $0.id != CredentialFieldView.budgetFieldID }.map {
+        descriptor.fields.filter { $0.id != CredentialFieldView.budgetFieldID && $0.entry == .pasted }.map {
             CredentialKey(provider: descriptor.id, fieldID: $0.id)
         }
+    }
+
+    /// The pasted credentials that the in-app sign-ins replaced.
+    static let legacyPastedCredentialKeys: [CredentialKey] = [
+        CredentialKey(provider: .anthropic, fieldID: "session-key"),
+        CredentialKey(provider: .cursor, fieldID: "session-token"),
+        CredentialKey(provider: .openai, fieldID: "auth-json"),
+    ]
+    /// Its own flag: a Mac that already ran the earlier claude.ai-only
+    /// cleanup still removes the Cursor and ChatGPT credentials.
+    static let didRemoveLegacyPastedCredentials = "didRemoveLegacyPastedCredentials"
+
+    /// Deletes the pasted credentials from this Mac's and the shared
+    /// Keychain, once. Deleting never reads a secret, so it never prompts; a
+    /// failure is logged by status and not retried.
+    /// `previous` is the old bundle ID's service, which a copy left behind by
+    /// an unfinished identifier migration may still hold. Each store is only
+    /// deleted from, never read.
+    static func removeLegacyPastedCredentials(
+        local: CredentialStoring,
+        shared: CredentialStoring?,
+        previous: CredentialStoring? = nil,
+        defaults: UserDefaults
+    ) {
+        guard !defaults.bool(forKey: didRemoveLegacyPastedCredentials) else {
+            return
+        }
+
+        for store in [local, shared, previous].compactMap({ $0 }) {
+            for key in legacyPastedCredentialKeys {
+                do {
+                    try store.remove(key)
+                } catch {
+                    Log.migration.error("\(key.account, privacy: .public): legacy key removal failed (\(describe(error), privacy: .public))")
+                }
+            }
+        }
+        defaults.set(true, forKey: didRemoveLegacyPastedCredentials)
+        Log.migration.info("legacy pasted credentials removed")
     }
 
     let oldCredentials: CredentialStoring

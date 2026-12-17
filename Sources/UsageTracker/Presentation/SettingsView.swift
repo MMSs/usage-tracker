@@ -70,6 +70,11 @@ enum ProviderSettingsTab: Hashable {
         }
     }
 
+    /// The tab's sections for one provider: iCloud Sync only when it has a half that can be shared.
+    func sections(for descriptor: ProviderDescriptor) -> [String] {
+        descriptor.shareableHalves.isEmpty ? sections.filter { $0 != ProviderSyncSection.title } : sections
+    }
+
     /// One tab per half the provider has, then Menu bar.
     @MainActor
     static func tabs(for provider: ProviderViewModel) -> [ProviderSettingsTab] {
@@ -399,7 +404,7 @@ struct ProviderSettingsView: View {
     @Binding var openSection: String?
 
     private var accordion: Binding<SettingsAccordion> {
-        let titles = selectedTab.wrappedValue.sections
+        let titles = selectedTab.wrappedValue.sections(for: provider.descriptor)
         return Binding(
             get: { SettingsAccordion(titles: titles, open: openSection) },
             set: { openSection = $0.open }
@@ -526,16 +531,20 @@ struct ProviderSettingsView: View {
         Group {
             halfSection(half)
 
-            CredentialStorageNote(sync: appModel.sync, provider: provider.id)
+            CredentialStorageNote(
+                sync: appModel.sync,
+                provider: provider.id,
+                signsInOnTheWeb: CredentialStorageNote.signsInOnTheWeb(provider.descriptor.fields.filter { $0.half == half })
+            )
 
-            ForEach(ProviderSettingsTab(half).sections, id: \.self) { title in
+            ForEach(ProviderSettingsTab(half).sections(for: provider.descriptor), id: \.self) { title in
                 section(title, half: half)
             }
         }
     }
 
     private var menuBarTab: some View {
-        ForEach(ProviderSettingsTab.menuBar.sections, id: \.self) { title in
+        ForEach(ProviderSettingsTab.menuBar.sections(for: provider.descriptor), id: \.self) { title in
             section(title, half: nil)
         }
     }
@@ -633,16 +642,8 @@ struct ProviderSettingsView: View {
                 }
 
                 ForEach(fields) { field in
-                    CredentialFieldView(
-                        field: field,
-                        key: CredentialKey(provider: provider.id, fieldID: field.id),
-                        store: appModel.credentialStore,
-                        budget: appModel.budget(for: provider.id),
-                        onBudgetChange: { appModel.setBudget($0, for: provider.id) },
-                        opensHelp: field.id == helpFieldID,
-                        onChange: { await appModel.provider(provider.id).credentialsChanged(half: field.half) }
-                    )
-                    .padding(.vertical, 12)
+                    credentialRow(field)
+                        .padding(.vertical, 12)
 
                     if field.id != fields.last?.id {
                         Divider()
@@ -655,6 +656,28 @@ struct ProviderSettingsView: View {
                 }
 
             }
+        }
+    }
+
+    /// A pasted field's text field, or a web sign-in's row. A web sign-in
+    /// without a session (tests, previews) shows nothing.
+    @ViewBuilder
+    private func credentialRow(_ field: CredentialField) -> some View {
+        switch CredentialFieldPresentation.of(field) {
+        case .signIn:
+            if let session = appModel.webSessions[provider.id], let half = provider.half(field.half) {
+                WebSignInRow(field: field, session: session, appModel: appModel, half: half, opensHelp: field.id == helpFieldID)
+            }
+        case .textField:
+            CredentialFieldView(
+                field: field,
+                key: CredentialKey(provider: provider.id, fieldID: field.id),
+                store: appModel.credentialStore,
+                budget: appModel.budget(for: provider.id),
+                onBudgetChange: { appModel.setBudget($0, for: provider.id) },
+                opensHelp: field.id == helpFieldID,
+                onChange: { await appModel.provider(provider.id).credentialsChanged(half: field.half) }
+            )
         }
     }
 
@@ -754,7 +777,7 @@ struct StartupSection: View {
 /// Each provider's Options tab chooses its usage and credentials separately.
 struct SyncSection: View {
     @ObservedObject var sync: SyncCoordinator
-    static let title = "iCloud Sync"
+    nonisolated static let title = "iCloud Sync"
 
     private var sharesSettings: Binding<Bool> {
         Binding(get: { sync.choices.sharesSettings }, set: { shares in Task { await sync.setSharesSettings(shares) } })
@@ -771,20 +794,15 @@ struct SyncSection: View {
 
     static let settingsScope = "appearance, menu-bar visibility, refresh rates, alerts and budgets"
 
-    /// What the choices share, then how syncing is going.
+    /// What syncs and through what, then how syncing is going.
     static func footer(choices: SyncChoices, status: SyncStatus, reason: String?) -> String {
-        let settings = if choices.sharesSettings {
-            "Settings share \(settingsScope) with your Macs on the same iCloud account; which providers are on stays per Mac."
-        } else if choices.sharesAnyUsage {
-            "Settings stay on this Mac."
-        } else {
-            "Nothing leaves this Mac. Settings would share \(settingsScope) with your Macs on the same iCloud account; which providers are on stays per Mac."
-        }
-
-        let names = Provider.allCases.filter(choices.sharesUsage(of:)).map { ProviderRegistry.descriptor(for: $0).displayName }
-        let usage = names.isEmpty
-            ? "No provider shares its usage or credentials; each provider's Options tab can turn that on."
-            : "\(list(names)) share\(names.count == 1 ? "s" : "") usage and credentials: one Mac asks per refresh and the others show its answer, history included."
+        let names = Provider.allCases.map(ProviderRegistry.descriptor(for:))
+            .filter { choices.sharesUsage(of: $0.id) && !$0.shareableHalves.isEmpty }
+            .map(\.displayName)
+        let items = (choices.sharesSettings ? [settingsScope] : []) + names.map { "\($0) API usage" }
+        let what = items.isEmpty
+            ? "Syncs \(settingsScope) across your Macs through iCloud when on."
+            : "Syncs \(list(items)) across your Macs through iCloud."
 
         let state: String? = switch status {
         case .off: choices.isOff ? reason : nil
@@ -793,7 +811,7 @@ struct SyncSection: View {
         case .upToDate: "Up to date."
         }
 
-        return [settings, usage, state].compactMap { $0 }.joined(separator: " ")
+        return [what, state].compactMap { $0 }.joined(separator: " ")
     }
 
     /// "A", "A and B", "A, B and C".
@@ -811,7 +829,7 @@ struct SyncSection: View {
 struct ProviderSyncSection: View {
     let sync: SyncCoordinator?
     let provider: Provider
-    static let title = "iCloud Sync"
+    nonisolated static let title = "iCloud Sync"
 
     var body: some View {
         if let sync {
@@ -827,7 +845,7 @@ struct ProviderSyncSection: View {
     }
 }
 
-private struct ProviderSyncRows: View {
+struct ProviderSyncRows: View {
     @ObservedObject var sync: SyncCoordinator
     let provider: Provider
 
@@ -839,7 +857,10 @@ private struct ProviderSyncRows: View {
     }
 
     var body: some View {
-        SettingsSection(title: ProviderSyncSection.title, footer: Self.footer(shares: shares.wrappedValue, reason: sync.usageUnavailableReason)) {
+        SettingsSection(
+            title: ProviderSyncSection.title,
+            footer: Self.footer(shares: shares.wrappedValue, reason: sync.usageUnavailableReason, provider: provider)
+        ) {
             SettingsRow(label: "Usage and credentials", isLast: true) {
                 SwitchToggle(isOn: shares)
                     .disabled(!sync.canShareUsage)
@@ -847,13 +868,15 @@ private struct ProviderSyncRows: View {
         }
     }
 
-    static func footer(shares: Bool, reason: String?) -> String {
+    static func footer(shares: Bool, reason: String?, provider: Provider? = nil) -> String {
         if let reason {
             return reason
         }
+        let keepsPlanLocal = provider.map { ProviderRegistry.descriptor(for: $0).localOnlyHalves.contains(.subscription) } ?? false
+        let what = keepsPlanLocal ? "API key and API usage" : "Credentials and usage"
         return shares
-            ? "This provider's credentials are shared through iCloud Keychain, and your Macs take turns asking it and show one another's answer, history included. A Mac with the provider off takes no part."
-            : "This provider's credentials and usage stay on this Mac. Settings are shared separately, from the General tab."
+            ? "\(what) sync across your Macs through iCloud."
+            : "\(what) stay on this Mac."
     }
 }
 
@@ -861,9 +884,22 @@ private struct ProviderSyncRows: View {
 struct CredentialStorageNote: View {
     let sync: SyncCoordinator?
     let provider: Provider
+    /// The half's fields are all signed in through a web view, which keeps
+    /// nothing in Keychain and never syncs.
+    var signsInOnTheWeb = false
+
+    static let webSignInText = "Signed in on this Mac only."
+
+    static func signsInOnTheWeb(_ fields: [CredentialField]) -> Bool {
+        !fields.isEmpty && fields.allSatisfy { $0.entry == .webSignIn }
+    }
 
     var body: some View {
-        if let sync {
+        if signsInOnTheWeb {
+            Text(Self.webSignInText)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        } else if let sync {
             ObservedNote(sync: sync, provider: provider)
         } else {
             Text(Self.text(shared: false))
@@ -874,8 +910,8 @@ struct CredentialStorageNote: View {
 
     static func text(shared: Bool) -> String {
         shared
-            ? "Credentials are shared with your Macs through iCloud Keychain and kept in your login Keychain too."
-            : "Credentials are stored only in your login Keychain. Nothing leaves this Mac."
+            ? "Stored in Keychain and synced through iCloud Keychain."
+            : "Stored in Keychain on this Mac."
     }
 
     private struct ObservedNote: View {

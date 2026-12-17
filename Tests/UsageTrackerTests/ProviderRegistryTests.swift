@@ -51,15 +51,18 @@ import Testing
         let descriptor = ProviderRegistry.descriptor(for: .cursor)
 
         #expect(descriptor.displayName == "Cursor")
-        #expect(descriptor.fields.map(\.id) == ["session-token"])
+        #expect(descriptor.fields.map(\.id) == ["cursor-sign-in"])
         #expect(descriptor.capabilities == ProviderCapabilities(
             hasSubscription: true, hasAPISpend: false, hasCycle: true, hasDailyChart: true, canStartSession: false
         ))
         #expect(descriptor.longWindowID == "cycle")
-        #expect(descriptor.fields[0].title == "Session token")
+        #expect(descriptor.fields[0].title == "Cursor account")
         #expect(!descriptor.fields[0].isMultiline)
-        #expect(descriptor.fields[0].helpSteps.count == 3)
-        #expect(descriptor.fields[0].copyChip == "WorkosCursorSessionToken")
+        #expect(descriptor.fields[0].helpSteps == ["If Google or GitHub sign-in doesn't work here, sign in with your email instead."])
+        #expect(descriptor.fields[0].copyChip == nil)
+        #expect(descriptor.fields[0].entry == .webSignIn)
+        #expect(descriptor.fields[0].half == .subscription)
+        #expect(descriptor.localOnlyHalves == [.subscription])
     }
 
     @Test func anthropicAndOpenAIHaveBothHalves() {
@@ -76,15 +79,27 @@ import Testing
 
     @Test func fieldIDsAndHalvesMatchTheSpec() {
         let anthropic = ProviderRegistry.descriptor(for: .anthropic)
-        #expect(anthropic.subscriptionFields.map(\.id) == ["session-key"])
+        #expect(anthropic.subscriptionFields.map(\.id) == ["claude-sign-in"])
         #expect(anthropic.apiFields.map(\.id) == ["admin-key", "api-budget"])
 
         let openai = ProviderRegistry.descriptor(for: .openai)
-        #expect(openai.subscriptionFields.map(\.id) == ["auth-json"])
+        #expect(openai.subscriptionFields.map(\.id) == ["chatgpt-sign-in"])
         #expect(openai.apiFields.map(\.id) == ["admin-key", "api-budget"])
-        #expect(openai.subscriptionFields[0].isMultiline)
-        #expect(openai.subscriptionFields[0].copyChip == "cat ~/.codex/auth.json | pbcopy")
+        #expect(!openai.subscriptionFields[0].isMultiline)
+        #expect(openai.subscriptionFields[0].copyChip == nil)
         #expect(openai.apiFields[1].copyChip == nil)
         #expect(!openai.apiFields[1].isMultiline)
+    }
+
+    @Test func openAISignsInToChatGPTOnEachMac() {
+        let descriptor = ProviderRegistry.descriptor(for: .openai)
+        let field = descriptor.subscriptionFields[0]
+
+        #expect(field.title == "ChatGPT account")
+        #expect(field.entry == .webSignIn)
+        #expect(field.helpSteps == ["If Google, Apple or Microsoft sign-in doesn't work here, sign in with your email instead."])
+        #expect(descriptor.localOnlyHalves == [.subscription])
+        #expect(!SyncChoices.everything.sharesUsage(of: RefreshTarget(provider: .openai, half: .subscription)))
+        #expect(SyncChoices.everything.sharesUsage(of: RefreshTarget(provider: .openai, half: .api)))
     }
 }

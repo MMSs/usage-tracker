@@ -4,58 +4,85 @@ import Testing
 
 @MainActor
 struct CursorUsageServiceTests {
-    @Test func requestUsesSessionCookie() async throws {
-        let client = RecordingHTTPClient(response: .ok(json: """
-        {"billingCycleStart":"2026-09-01T00:00:00Z","billingCycleEnd":"2026-10-01T00:00:00Z","individualUsage":{"overall":{"used":5000,"limit":22000}},"isUnlimited":false}
-        """))
-        let service = CursorUsageService(client: client)
+    private let usageJSON = """
+    {"billingCycleStart":"2026-09-01T00:00:00Z","billingCycleEnd":"2026-10-01T00:00:00Z","individualUsage":{"overall":{"used":5000,"limit":22000}},"isUnlimited":false}
+    """
 
-        _ = try await service.fetchUsage(token: "session-token")
+    @Test func sendsNoSpoofedHeaders() async throws {
+        let client = FakeWebRequester(routes: [
+            "usage-summary": .ok(json: usageJSON),
+            "dashboard/get-user-organizations": .ok(json: "{}"),
+            "dashboard/get-daily-spend-by-category": .ok(json: "{}"),
+        ])
+        let service = CursorUsageService(web: client)
+        let start = Date(timeIntervalSince1970: 1_792_368_000)
 
-        #expect(client.lastRequest?.value(forHTTPHeaderField: "Cookie") == "WorkosCursorSessionToken=session-token")
+        _ = try await service.fetchUsage()
+        _ = try await service.fetchDailySpend(periodStart: start, periodEnd: start.addingTimeInterval(30 * 86400))
+
+        #expect(client.requests.map(\.path) == [
+            "usage-summary",
+            "dashboard/get-user-organizations",
+            "dashboard/get-daily-spend-by-category",
+        ])
+        #expect(client.requests.map(\.method) == ["GET", "POST", "POST"])
+        for request in client.requests {
+            #expect(request.accept == "application/json")
+        }
+        #expect(client.requests[0].body == nil)
+    }
+
+    @Test(arguments: [401, 403])
+    func unauthorizedMapsToFetchErrorUnauthorized(status: Int) async {
+        let client = FakeWebRequester(routes: ["usage-summary": .status(status, headers: ["Content-Type": "application/json"])])
+        let service = CursorUsageService(web: client)
+
+        await #expect(throws: FetchError.unauthorized) {
+            try await service.fetchUsage()
+        }
     }
 
     @Test func decodesPersonalPlanUsageWithoutOverall() async throws {
-        let client = RecordingHTTPClient(response: .ok(json: """
+        let client = FakeWebRequester(routes: ["usage-summary": .ok(json: """
         {"billingCycleStart":"2026-09-19T17:34:26.859Z","billingCycleEnd":"2026-10-19T17:34:26.859Z","membershipType":"free","limitType":"user","isUnlimited":false,"individualUsage":{"plan":{"enabled":true,"used":0,"limit":0,"remaining":0,"autoPercentUsed":4,"totalPercentUsed":2},"onDemand":{"enabled":false,"used":0,"limit":null,"remaining":null}},"teamUsage":{}}
-        """))
-        let service = CursorUsageService(client: client)
+        """)])
+        let service = CursorUsageService(web: client)
 
-        let response = try await service.fetchUsage(token: "t")
+        let response = try await service.fetchUsage()
 
         #expect(response.individualUsage.overall == .init(used: 0, limit: nil, percentUsed: 2, percentSplit: .init(auto: 4, api: 0)))
     }
 
     @Test func decodesPaidPersonalPlanLimitAndOmittedZeroUsage() async throws {
-        let client = RecordingHTTPClient(response: .ok(json: """
+        let client = FakeWebRequester(routes: ["usage-summary": .ok(json: """
         {"billingCycleStart":"2026-09-01T00:00:00Z","billingCycleEnd":"2026-10-01T00:00:00Z","isUnlimited":false,"individualUsage":{"plan":{"limit":2000}}}
-        """))
-        let service = CursorUsageService(client: client)
+        """)])
+        let service = CursorUsageService(web: client)
 
-        let response = try await service.fetchUsage(token: "t")
+        let response = try await service.fetchUsage()
 
         #expect(response.individualUsage.overall == .init(used: 0, limit: 2000))
     }
 
     private func dailySpend(
         _ json: String,
-        client: RoutingHTTPClient? = nil
-    ) async throws -> (response: DailySpendResponse, client: RoutingHTTPClient) {
-        let client = client ?? RoutingHTTPClient(routes: [
+        client: FakeWebRequester? = nil
+    ) async throws -> (response: DailySpendResponse, client: FakeWebRequester) {
+        let client = client ?? FakeWebRequester(routes: [
             "get-user-organizations": .ok(json: "{}"),
             "get-daily-spend-by-category": .ok(json: json),
         ])
-        let service = CursorUsageService(client: client)
+        let service = CursorUsageService(web: client)
         let start = Date(timeIntervalSince1970: 1_792_368_000)
         let response = try await service.fetchDailySpend(
-            token: "t", periodStart: start, periodEnd: start.addingTimeInterval(30 * 86400)
+            periodStart: start, periodEnd: start.addingTimeInterval(30 * 86400)
         )
 
         return (response, client)
     }
 
-    private func count(_ client: RoutingHTTPClient, suffix: String) -> Int {
-        client.requests.filter { $0.url!.absoluteString.hasSuffix(suffix) }.count
+    private func count(_ client: FakeWebRequester, suffix: String) -> Int {
+        client.requests.filter { $0.path.hasSuffix(suffix) }.count
     }
 
     // A free account has no daily-spend list; Cursor omits empty repeated fields.
@@ -79,7 +106,7 @@ struct CursorUsageServiceTests {
     }
 
     @Test func malformedDailySpendStillRetriesTheIdentityOnce() async throws {
-        let client = RoutingHTTPClient(routes: [
+        let client = FakeWebRequester(routes: [
             "get-user-organizations": .ok(json: "{}"),
             "get-daily-spend-by-category": .ok(json: #"{"dailySpend":"nope"}"#),
         ])
@@ -90,85 +117,52 @@ struct CursorUsageServiceTests {
         #expect(count(client, suffix: "get-daily-spend-by-category") == 2)
     }
 
-    @Test func unauthorizedResponseMapsToUnauthorizedError() async {
-        let service = CursorUsageService(client: RecordingHTTPClient(response: .status(401)))
+    private func usageService(_ response: RecordingHTTPClient.Response) -> CursorUsageService {
+        CursorUsageService(web: FakeWebRequester(routes: ["usage-summary": response]))
+    }
 
-        await #expect(throws: FetchError.unauthorized) {
-            try await service.fetchUsage(token: "session-token")
-        }
+    @Test func forgettingTheIdentityResolvesItAgain() async throws {
+        let client = FakeWebRequester(routes: [
+            "get-user-organizations": .ok(json: "{}"),
+            "get-daily-spend-by-category": .ok(json: "{}"),
+        ])
+        let service = CursorUsageService(web: client)
+        let start = Date(timeIntervalSince1970: 1_792_368_000)
+        let end = start.addingTimeInterval(30 * 86400)
+
+        _ = try await service.fetchDailySpend(periodStart: start, periodEnd: end)
+        _ = try await service.fetchDailySpend(periodStart: start, periodEnd: end)
+        #expect(count(client, suffix: "get-user-organizations") == 1)
+
+        service.forgetIdentity()
+        _ = try await service.fetchDailySpend(periodStart: start, periodEnd: end)
+
+        #expect(count(client, suffix: "get-user-organizations") == 2)
     }
 
     @Test func htmlForbiddenIsAChallengeNotExpiry() async {
-        let client = RecordingHTTPClient(response: .status(403, headers: ["Content-Type": "text/html; charset=utf-8"]))
-        let service = CursorUsageService(client: client)
+        let service = usageService(.status(403, headers: ["Content-Type": "text/html; charset=utf-8"]))
 
         await #expect(throws: FetchError.challenge) {
-            try await service.fetchUsage(token: "session-token")
-        }
-    }
-
-    @Test func jsonForbiddenMapsToUnauthorized() async {
-        let client = RecordingHTTPClient(response: .status(403, headers: ["Content-Type": "application/json"]))
-        let service = CursorUsageService(client: client)
-
-        await #expect(throws: FetchError.unauthorized) {
-            try await service.fetchUsage(token: "session-token")
+            try await service.fetchUsage()
         }
     }
 
     @Test func otherStatusMapsToHTTPStatus() async {
-        let service = CursorUsageService(client: RecordingHTTPClient(response: .status(500)))
+        let service = usageService(.status(500))
 
         await #expect(throws: FetchError.httpStatus(500)) {
-            try await service.fetchUsage(token: "session-token")
+            try await service.fetchUsage()
         }
     }
 
-    @Test func cancelledRequestIsCancellationNotTransport() async {
-        for error: any Error in [URLError(.cancelled), CancellationError()] {
-            let service = CursorUsageService(client: ThrowingHTTPClient(error: error))
-            // URLSession reports a cancelled task as URLError.cancelled.
-            let task = Task { try await service.fetchUsage(token: "session-token") }
-            task.cancel()
+    @Test func requestFailuresPropagateFromTheSession() async {
+        let client = FakeWebRequester(routes: [:])
+        client.failures = ["usage-summary": FetchError.offline]
+        let service = CursorUsageService(web: client)
 
-            await #expect(throws: CancellationError.self) {
-                try await task.value
-            }
+        await #expect(throws: FetchError.offline) {
+            try await service.fetchUsage()
         }
-    }
-
-    @Test func otherRequestFailureIsTransport() async {
-        let service = CursorUsageService(client: ThrowingHTTPClient(error: URLError(.timedOut)))
-
-        await #expect(throws: FetchError.transport) {
-            try await service.fetchUsage(token: "session-token")
-        }
-    }
-
-    @Test func urlSessionClientUsesAnEphemeralSessionWithoutAutomaticCookieHandling() {
-        let configuration = URLSessionHTTPClient().configuration
-
-        #expect(configuration.identifier == nil)
-        #expect(configuration.httpCookieStorage == nil)
-        #expect(configuration.httpShouldSetCookies == false)
-        #expect(configuration.httpCookieAcceptPolicy == .never)
-    }
-
-    /// Every refresh repeats the same URL (the API month's bounds change
-    /// once a month), so a cached response would pass for a fresh one.
-    @Test func urlSessionClientNeverAnswersFromACache() {
-        let configuration = URLSessionHTTPClient().configuration
-
-        #expect(configuration.urlCache == nil)
-        #expect(configuration.requestCachePolicy == .reloadIgnoringLocalCacheData)
-    }
-
-    /// The default resource timeout is seven days: a trickling response
-    /// would hold its provider's refresh cycle, and its other half, that long.
-    @Test func urlSessionClientGivesUpWellWithinARefreshInterval() {
-        let configuration = URLSessionHTTPClient().configuration
-
-        #expect(configuration.timeoutIntervalForRequest == 30)
-        #expect(configuration.timeoutIntervalForResource == 60)
     }
 }

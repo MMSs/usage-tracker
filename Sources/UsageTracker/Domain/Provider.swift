@@ -29,6 +29,14 @@ struct HalfService: Equatable, Sendable {
     let host: String
 }
 
+/// How the user supplies a field's credential.
+enum CredentialEntry: Sendable {
+    /// Pasted into Settings and kept in Keychain.
+    case pasted
+    /// Signed in through an in-app web view; nothing is kept in Keychain.
+    case webSignIn
+}
+
 struct CredentialField: Identifiable, Equatable, Sendable {
     let id: String
     let half: Half
@@ -40,6 +48,7 @@ struct CredentialField: Identifiable, Equatable, Sendable {
     let copyChip: String?
     /// Checked before the value is saved.
     var format: CredentialFormat = .plain
+    var entry: CredentialEntry = .pasted
 }
 
 struct ProviderCapabilities: Equatable, Sendable {
@@ -69,8 +78,18 @@ struct ProviderDescriptor: Identifiable, Sendable {
     let meterNames: MeterNames
     /// The provider's own page for each half's usage, linked under its section.
     var dashboards: [Half: URL] = [:]
+    /// Halves whose usage, history and organization never leave this Mac,
+    /// even for a provider shared through iCloud.
+    var localOnlyHalves: Set<Half> = []
 
     var subscriptionFields: [CredentialField] { fields.filter { $0.half == .subscription } }
+
+    /// The halves the provider has that may go through iCloud.
+    var shareableHalves: [Half] {
+        [capabilities.hasSubscription ? Half.subscription : nil, capabilities.hasAPISpend ? .api : nil]
+            .compactMap { $0 }
+            .filter { !localOnlyHalves.contains($0) }
+    }
     var apiFields: [CredentialField] { fields.filter { $0.half == .api } }
 
     /// The half's service; the provider's name when none is listed.
@@ -102,23 +121,23 @@ enum ProviderRegistry {
         ),
         fields: [
             CredentialField(
-                id: "session-token",
+                id: "cursor-sign-in",
                 half: .subscription,
-                title: "Session token",
+                title: "Cursor account",
                 isMultiline: false,
                 helpSteps: [
-                    "Sign in to the [Cursor dashboard](https://cursor.com/dashboard) in Chrome.",
-                    "Press **⌥⌘I** and open **Application › Cookies › cursor.com**.",
-                    "Copy the value of `WorkosCursorSessionToken` and paste it into Settings.",
+                    "If Google or GitHub sign-in doesn't work here, sign in with your email instead.",
                 ],
-                copyChip: "WorkosCursorSessionToken"
+                copyChip: nil,
+                entry: .webSignIn
             ),
         ],
         services: [.subscription: HalfService(name: "Cursor", host: "cursor.com")],
         shortWindowID: nil,
         longWindowID: "cycle",
         meterNames: MeterNames(short: "Today", long: "Cycle"),
-        dashboards: [.subscription: URL(string: "https://cursor.com/dashboard/usage")!]
+        dashboards: [.subscription: URL(string: "https://cursor.com/dashboard/usage")!],
+        localOnlyHalves: [.subscription]
     )
 
     private static let anthropic = ProviderDescriptor(
@@ -129,17 +148,15 @@ enum ProviderRegistry {
         ),
         fields: [
             CredentialField(
-                id: "session-key",
+                id: "claude-sign-in",
                 half: .subscription,
-                title: "Session key",
+                title: "Claude account",
                 isMultiline: false,
                 helpSteps: [
-                    "Sign in to [claude.ai](https://claude.ai) in Chrome.",
-                    "Press **⌥⌘I** and open **Application › Cookies › claude.ai**.",
-                    "Copy the value of `sessionKey` (starts with `sk-ant-sid01-`) and paste it here.",
-                    "Note: signing out of claude.ai in that browser invalidates the key.",
+                    "If Google sign-in doesn't work here, sign in with your email instead.",
                 ],
-                copyChip: "sessionKey"
+                copyChip: nil,
+                entry: .webSignIn
             ),
             CredentialField(
                 id: "admin-key",
@@ -172,7 +189,8 @@ enum ProviderRegistry {
         dashboards: [
             .subscription: URL(string: "https://claude.ai/settings/usage")!,
             .api: URL(string: "https://platform.claude.com/cost")!,
-        ]
+        ],
+        localOnlyHalves: [.subscription]
     )
 
     private static let openai = ProviderDescriptor(
@@ -183,17 +201,15 @@ enum ProviderRegistry {
         ),
         fields: [
             CredentialField(
-                id: "auth-json",
+                id: "chatgpt-sign-in",
                 half: .subscription,
-                title: "Codex auth.json",
-                isMultiline: true,
+                title: "ChatGPT account",
+                isMultiline: false,
                 helpSteps: [
-                    "In Terminal run `codex login` if you have not already, then `cat ~/.codex/auth.json | pbcopy`.",
-                    "Paste here. The app keeps it only in Keychain and never changes the file.",
-                    "If Codex later asks you to log in again, re-paste the new file.",
+                    "If Google, Apple or Microsoft sign-in doesn't work here, sign in with your email instead.",
                 ],
-                copyChip: "cat ~/.codex/auth.json | pbcopy",
-                format: .codexAuthJSON
+                copyChip: nil,
+                entry: .webSignIn
             ),
             CredentialField(
                 id: "admin-key",
@@ -226,6 +242,7 @@ enum ProviderRegistry {
         dashboards: [
             .subscription: URL(string: "https://chatgpt.com/codex/cloud/settings/usage")!,
             .api: URL(string: "https://platform.openai.com/usage")!,
-        ]
+        ],
+        localOnlyHalves: [.subscription]
     )
 }

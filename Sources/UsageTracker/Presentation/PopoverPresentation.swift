@@ -205,6 +205,13 @@ enum PopoverPresentation {
                 severity: .notice,
                 settingsLine: "\(half.displayName): Choose an organization on the \(ProviderSettingsTab(half).title) tab."
             )
+        case .needsSignIn:
+            return HalfErrorMessage(
+                text: "\(half.displayName): Sign in to \(service.host) in Settings",
+                fix: nil,
+                severity: .notice,
+                settingsLine: "\(half.displayName): Sign in to \(service.host) to see it."
+            )
         case .ready where display == .status(.error), .loading where display == .status(.error):
             explanation = ("\(service.name) sent nothing the app can show.", mayHaveChanged, .warning)
         case .ready, .loading, .unconfigured:

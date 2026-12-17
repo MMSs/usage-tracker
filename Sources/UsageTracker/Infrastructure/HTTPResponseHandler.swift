@@ -8,10 +8,8 @@ enum HTTPResponseHandler {
         .notConnectedToInternet, .networkConnectionLost, .dataNotAllowed, .internationalRoamingOff,
     ]
 
-    /// `overrides` replaces the shared error for a status, for a service that
-    /// must tell it apart from the statuses mapped alongside it.
     @MainActor
-    static func data(for request: URLRequest, client: HTTPClient, overrides: [Int: any Error] = [:]) async throws -> Data {
+    static func data(for request: URLRequest, client: HTTPClient) async throws -> Data {
         let method = request.httpMethod ?? "GET"
         let endpoint = LogFormat.endpoint(request.url)
         let start = ContinuousClock.now
@@ -44,9 +42,31 @@ enum HTTPResponseHandler {
             throw FetchError.invalidResponse
         }
 
-        let status = httpResponse.statusCode
-        let contentType = httpResponse.value(forHTTPHeaderField: "Content-Type") ?? "-"
-        let line = "\(method) \(endpoint) \(status) \(contentType) \(milliseconds) ms"
+        return try check(
+            status: httpResponse.statusCode,
+            contentType: httpResponse.value(forHTTPHeaderField: "Content-Type"),
+            data: data,
+            method: method,
+            endpoint: endpoint,
+            retryAfter: httpResponse.value(forHTTPHeaderField: "Retry-After"),
+            milliseconds: milliseconds
+        )
+    }
+
+    /// Logs a response and maps its status to a `FetchError`; the data of a
+    /// success. For responses that did not come from a `URLSession`.
+    /// `retryAfter` is the raw `Retry-After` header, when the transport has one.
+    static func check(
+        status: Int,
+        contentType: String?,
+        data: Data,
+        method: String,
+        endpoint: String,
+        retryAfter header: String? = nil,
+        milliseconds: Int? = nil
+    ) throws -> Data {
+        let timing = milliseconds.map { " \($0) ms" } ?? ""
+        let line = "\(method) \(endpoint) \(status) \(contentType ?? "-")\(timing)"
         if (200...299).contains(status) {
             Log.http.info("\(line, privacy: .public)")
         } else {
@@ -57,29 +77,23 @@ enum HTTPResponseHandler {
             }
         }
 
-        guard (200...299).contains(httpResponse.statusCode) else {
-            if let error = overrides[httpResponse.statusCode] {
-                throw error
-            }
-
-            switch httpResponse.statusCode {
+        guard (200...299).contains(status) else {
+            switch status {
             case 401:
                 throw FetchError.unauthorized
             case 403:
                 // An HTML 403 is a bot-protection challenge, not an expired session.
-                let contentType = httpResponse.value(forHTTPHeaderField: "Content-Type")?.lowercased() ?? ""
-                if contentType.hasPrefix("text/html") {
+                if (contentType?.lowercased() ?? "").hasPrefix("text/html") {
                     throw FetchError.challenge
                 }
                 throw FetchError.unauthorized
             case 429:
-                let header = httpResponse.value(forHTTPHeaderField: "Retry-After")
-                throw FetchError.rateLimited(until: retryAfter(header, now: Date()))
+                throw FetchError.rateLimited(until: Self.retryAfter(header, now: Date()))
             default:
                 break
             }
 
-            throw FetchError.httpStatus(httpResponse.statusCode)
+            throw FetchError.httpStatus(status)
         }
 
         return data
