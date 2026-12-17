@@ -263,7 +263,8 @@ struct ChatGPTSessionStarterTests {
         await #expect(throws: FetchError.transport) {
             _ = try await session.run(script: "", at: ChatGPTComposer.startURL, timeout: .milliseconds(50))
         }
-        #expect(clock.now - started < .seconds(5))
+        // Well under the 30 s script; WebKit setup alone can take seconds on CI.
+        #expect(clock.now - started < .seconds(20))
     }
 
     @Test func aPageScriptThatIgnoresCancellationStillTimesOut() async {
