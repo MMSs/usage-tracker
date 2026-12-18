@@ -218,7 +218,7 @@ private func cycleMoney(limit: Decimal?) -> MoneyRow {
         let message = try #require(PopoverPresentation.halfError(
             half: .subscription, status: .needsSignIn, failure: nil, service: Self.claude
         ))
-        #expect(message.text == "Plan usage: Sign in to claude.ai in Settings")
+        #expect(message.text == "Plan usage: Not signed in to claude.ai")
         #expect(message.severity == .notice)
         #expect(message.line == "Plan usage: Sign in to claude.ai to see it.")
     }
