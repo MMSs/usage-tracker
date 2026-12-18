@@ -176,6 +176,13 @@ struct ProviderPopoverView: View {
                 )
             }
 
+            if half.status == .needsSignIn, let site = appModel.webSessions[provider.id]?.site {
+                Button(WebSignInRowState.signInTitle(for: site)) {
+                    openSettings(SettingsRequest(provider: provider.id, signsIn: true))
+                }
+                .controlSize(.small)
+            }
+
             if half.report != nil {
                 VStack(alignment: .leading, spacing: 10, content: content)
                     .opacity(half.isStale || half.status == .error || half.status == .expired ? 0.6 : 1)

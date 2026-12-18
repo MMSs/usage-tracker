@@ -116,6 +116,29 @@ import Testing
         #expect(selection.tabs[.anthropic] == .api, "an unlisted provider's tab is left alone")
     }
 
+    @Test func aSignInRequestOpensThePlanTabAndAsksForTheSheetOnce() {
+        let selection = SettingsSelection()
+        selection.selectTab(.menuBar, for: .anthropic)
+
+        selection.apply(SettingsRequest(provider: .anthropic, signsIn: true), listed: [.anthropic])
+        #expect(selection.page == .provider(.anthropic))
+        #expect(selection.tabs[.anthropic] == .subscription)
+        #expect(selection.signInProvider == .anthropic)
+
+        selection.apply(SettingsRequest(provider: .anthropic), listed: [.anthropic])
+        #expect(selection.signInProvider == nil, "a plain request asks for no sheet")
+
+        selection.apply(SettingsRequest(provider: .anthropic, signsIn: true), listed: [.anthropic])
+        selection.selectTab(.api, for: .anthropic)
+        #expect(selection.signInProvider == nil, "leaving the tab drops the request")
+    }
+
+    @Test func aSignInRequestOpensTheSheetUnlessSignedIn() {
+        #expect(WebSignInRowState.opensSheetOnRequest(.signedOut))
+        #expect(WebSignInRowState.opensSheetOnRequest(.signInAgain))
+        #expect(!WebSignInRowState.opensSheetOnRequest(.signedIn))
+    }
+
     @Test func pickingATabClosesThatProvidersHelp() {
         let selection = SettingsSelection()
         selection.apply(SettingsRequest(provider: .anthropic, opensHelp: true), listed: [.anthropic])

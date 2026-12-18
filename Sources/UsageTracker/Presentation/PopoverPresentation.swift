@@ -207,7 +207,7 @@ enum PopoverPresentation {
             )
         case .needsSignIn:
             return HalfErrorMessage(
-                text: "\(half.displayName): Sign in to \(service.host) in Settings",
+                text: "\(half.displayName): Not signed in to \(service.host)",
                 fix: nil,
                 severity: .notice,
                 settingsLine: "\(half.displayName): Sign in to \(service.host) to see it."

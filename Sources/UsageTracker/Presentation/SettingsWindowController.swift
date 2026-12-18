@@ -160,6 +160,8 @@ private struct ProviderSettingsPage: View {
             provider: provider,
             appModel: appModel,
             helpFieldID: SettingsHelp.fieldID(for: provider.descriptor, helpProvider: selection.helpProvider),
+            startsSignIn: selection.signInProvider == provider.id,
+            onSignInStarted: { [selection] in selection.signInProvider = nil },
             tab: Binding(
                 get: { selection.tabs[provider.id] },
                 set: { tab in

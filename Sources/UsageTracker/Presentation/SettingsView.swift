@@ -8,6 +8,8 @@ final class SettingsSelection: ObservableObject {
     @Published var page: SettingsPage = .general
     /// The provider whose first credential help starts open, until the user leaves its page or tab.
     @Published var helpProvider: Provider?
+    /// The provider whose web sign-in sheet opens on arrival; cleared once it opens.
+    @Published var signInProvider: Provider?
     /// The tab each provider page shows; absent means its first tab. Kept for one window.
     @Published var tabs: [Provider: ProviderSettingsTab] = [:]
     /// The titled section open on each provider page's tab; absent means its first.
@@ -16,6 +18,12 @@ final class SettingsSelection: ObservableObject {
     func apply(_ request: SettingsRequest, listed: [Provider]) {
         page = SettingsPage.resolve(request, listed: listed)
         helpProvider = request.opensHelp ? request.provider : nil
+        signInProvider = request.signsIn ? request.provider : nil
+
+        // Web sign-ins are on the plan-usage tab.
+        if request.signsIn, let provider = request.provider, page == .provider(provider) {
+            tabs[provider] = .subscription
+        }
 
         // The help opens on a field, so show the tab that holds it.
         if request.opensHelp, let provider = request.provider, page == .provider(provider),
@@ -32,12 +40,16 @@ final class SettingsSelection: ObservableObject {
         if helpProvider == provider {
             helpProvider = nil
         }
+        if signInProvider == provider {
+            signInProvider = nil
+        }
     }
 
     /// The provider's page on the tab holding its Custom appearance switch, with that section open.
     func showAppearance(of provider: Provider) {
         page = .provider(provider)
         helpProvider = nil
+        signInProvider = nil
         tabs[provider] = .menuBar
         openSections[provider] = "Appearance"
     }
@@ -398,6 +410,9 @@ struct ProviderSettingsView: View {
     @ObservedObject var provider: ProviderViewModel
     @ObservedObject var appModel: AppModel
     let helpFieldID: String?
+    /// Opens the page's web sign-in sheet once, then calls `onSignInStarted`.
+    var startsSignIn = false
+    var onSignInStarted: () -> Void = {}
     /// The chosen tab; nil, or one the page lacks, shows the first.
     @Binding var tab: ProviderSettingsTab?
     /// Which of the tab's titled sections is open; nil, or one the tab lacks, leaves them all collapsed.
@@ -666,7 +681,11 @@ struct ProviderSettingsView: View {
         switch CredentialFieldPresentation.of(field) {
         case .signIn:
             if let session = appModel.webSessions[provider.id], let half = provider.half(field.half) {
-                WebSignInRow(field: field, session: session, appModel: appModel, half: half, opensHelp: field.id == helpFieldID)
+                WebSignInRow(
+                    field: field, session: session, appModel: appModel, half: half,
+                    opensHelp: field.id == helpFieldID,
+                    startsSignIn: startsSignIn, onSignInStarted: onSignInStarted
+                )
             }
         case .textField:
             CredentialFieldView(

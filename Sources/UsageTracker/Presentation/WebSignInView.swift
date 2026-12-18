@@ -31,6 +31,11 @@ enum WebSignInRowState: Equatable {
         return signedIn ? .signedIn : .signedOut
     }
 
+    /// A sign-in asked for from elsewhere opens the sheet unless already signed in.
+    static func opensSheetOnRequest(_ state: Self) -> Bool {
+        state != .signedIn
+    }
+
     static func signInTitle(for site: WebSite) -> String {
         "Sign in to \(site.displayName)…"
     }
@@ -151,21 +156,40 @@ struct WebSignInRow: View {
     @ObservedObject var appModel: AppModel
     @ObservedObject var half: HalfViewModel
     var opensHelp = false
+    /// Asked from the popover: open the sheet on arrival unless signed in.
+    var startsSignIn = false
+    var onSignInStarted: () -> Void = {}
 
     @State private var showsHelp: Bool
     @StateObject private var flow: WebSignInFlow
 
-    init(field: CredentialField, session: WebSession, appModel: AppModel, half: HalfViewModel, opensHelp: Bool = false) {
+    init(
+        field: CredentialField, session: WebSession, appModel: AppModel, half: HalfViewModel,
+        opensHelp: Bool = false, startsSignIn: Bool = false, onSignInStarted: @escaping () -> Void = {}
+    ) {
         self.field = field
         self.session = session
         self.appModel = appModel
         self.half = half
         self.opensHelp = opensHelp
+        self.startsSignIn = startsSignIn
+        self.onSignInStarted = onSignInStarted
         _showsHelp = State(initialValue: opensHelp)
         _flow = StateObject(wrappedValue: WebSignInFlow(signOut: { [weak session] in await session?.signOut() }))
     }
 
     private var site: WebSite { session.site }
+
+    private func startSignInIfAsked() {
+        guard startsSignIn else {
+            return
+        }
+
+        onSignInStarted()
+        if WebSignInRowState.opensSheetOnRequest(state) {
+            flow.signIn(from: state, signedIn: signedIn)
+        }
+    }
 
     private var signedIn: Bool? { appModel.webSignInState(for: site.provider) }
 
@@ -225,6 +249,8 @@ struct WebSignInRow: View {
         .onChange(of: signedIn) { _, signedIn in
             flow.observe(signedIn: signedIn)
         }
+        .onAppear(perform: startSignInIfAsked)
+        .onChange(of: startsSignIn) { startSignInIfAsked() }
         .sheet(isPresented: $flow.showsSheet) {
             WebSignInSheet(session: session, appModel: appModel)
         }
