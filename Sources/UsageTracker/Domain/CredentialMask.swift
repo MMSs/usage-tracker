@@ -1,8 +1,7 @@
 import Foundation
 
 /// The visible ends of a stored credential, enough to tell which one is in
-/// use without exposing it, or for a structured credential a copy of it with
-/// every secret reduced to its ends. Only these are kept in memory.
+/// use without exposing it. Only these are kept in memory.
 struct CredentialMask: Equatable, Sendable {
     static let ellipsis = "…"
 
@@ -11,21 +10,10 @@ struct CredentialMask: Equatable, Sendable {
 
     let prefix: String
     let suffix: String
-    /// The masked text to show whole instead of the fragments, e.g. a
-    /// pretty-printed JSON file whose secrets are masked in place.
-    let document: String?
 
     private init(prefix: String, suffix: String) {
         self.prefix = prefix
         self.suffix = suffix
-        document = nil
-    }
-
-    /// `document` must already be masked; it is shown as given.
-    init(document: String) {
-        prefix = ""
-        suffix = ""
-        self.document = document
     }
 
     /// Nil for an empty value. A value that opens with a kind prefix such as
@@ -38,8 +26,6 @@ struct CredentialMask: Equatable, Sendable {
     init?(value: String) {
         let characters = value.filter { !$0.isWhitespace }
         guard !characters.isEmpty else { return nil }
-
-        document = nil
 
         if let kind = characters.prefixMatch(of: Self.kindPrefix) {
             let random = characters[kind.range.upperBound...]

@@ -41,13 +41,8 @@ struct CredentialField: Identifiable, Equatable, Sendable {
     let id: String
     let half: Half
     let title: String
-    let isMultiline: Bool
     /// Markdown lines shown in the field's help disclosure.
     let helpSteps: [String]
-    /// Text the copy chip puts on the clipboard.
-    let copyChip: String?
-    /// Checked before the value is saved.
-    var format: CredentialFormat = .plain
     var entry: CredentialEntry = .pasted
 }
 
@@ -124,11 +119,9 @@ enum ProviderRegistry {
                 id: "cursor-sign-in",
                 half: .subscription,
                 title: "Cursor account",
-                isMultiline: false,
                 helpSteps: [
                     "If Google or GitHub sign-in doesn't work here, sign in with your email instead.",
                 ],
-                copyChip: nil,
                 entry: .webSignIn
             ),
         ],
@@ -151,32 +144,26 @@ enum ProviderRegistry {
                 id: "claude-sign-in",
                 half: .subscription,
                 title: "Claude account",
-                isMultiline: false,
                 helpSteps: [
                     "If Google sign-in doesn't work here, sign in with your email instead.",
                 ],
-                copyChip: nil,
                 entry: .webSignIn
             ),
             CredentialField(
                 id: "admin-key",
                 half: .api,
                 title: "Admin key",
-                isMultiline: false,
                 helpSteps: [
                     "Open [console.anthropic.com → Settings → Admin keys](https://console.anthropic.com/settings/admin-keys).",
                     "Create a key (any name), copy the `sk-ant-admin…` value, and paste it here.",
                     "Only organization admins can create one; it reads cost data and cannot call models.",
-                ],
-                copyChip: nil
+                ]
             ),
             CredentialField(
                 id: "api-budget",
                 half: .api,
                 title: "Monthly API budget",
-                isMultiline: false,
-                helpSteps: [budgetExplanation],
-                copyChip: nil
+                helpSteps: [budgetExplanation]
             ),
         ],
         services: [
@@ -204,32 +191,26 @@ enum ProviderRegistry {
                 id: "chatgpt-sign-in",
                 half: .subscription,
                 title: "ChatGPT account",
-                isMultiline: false,
                 helpSteps: [
                     "If Google, Apple or Microsoft sign-in doesn't work here, sign in with your email instead.",
                 ],
-                copyChip: nil,
                 entry: .webSignIn
             ),
             CredentialField(
                 id: "admin-key",
                 half: .api,
                 title: "Admin key",
-                isMultiline: false,
                 helpSteps: [
                     "Open [platform.openai.com → Settings → Organization → Admin keys](https://platform.openai.com/settings/organization/admin-keys).",
                     "Create a key, copy the `sk-admin-…` value, and paste it here.",
                     "Reads usage and costs only.",
-                ],
-                copyChip: nil
+                ]
             ),
             CredentialField(
                 id: "api-budget",
                 half: .api,
                 title: "Monthly API budget",
-                isMultiline: false,
-                helpSteps: [budgetExplanation],
-                copyChip: nil
+                helpSteps: [budgetExplanation]
             ),
         ],
         services: [
