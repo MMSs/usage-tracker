@@ -45,42 +45,23 @@ struct NonCopyableTokenTextViewTests {
         #expect(textView.string == "session-token")
     }
 
-    @Test func singleLineByDefaultAndMultipleLinesWhenAllowed() {
+    @Test func textViewIsSingleLineAndTruncatesTail() {
         let textView = NonCopyableTokenTextView()
+
         #expect(textView.textContainer?.maximumNumberOfLines == 1)
-
-        textView.allowsMultipleLines = true
-
-        #expect(textView.textContainer?.maximumNumberOfLines == 0)
-        #expect(textView.textContainer?.lineBreakMode == .byCharWrapping)
+        #expect(textView.textContainer?.lineBreakMode == .byTruncatingTail)
     }
 
-    @Test func singleLineFieldFillsItsFrameAndReceivesClicks() throws {
-        let container = NonCopyableTokenTextField.makeContainer(allowsMultipleLines: false, height: 26, delegate: nil)
+    @Test func singleLineFieldFillsItsFrameAndReceivesClicks() {
+        let textView = NonCopyableTokenTextView()
         let host = NSView(frame: NSRect(x: 0, y: 0, width: 268, height: 26))
-        container.frame = host.bounds
-        host.addSubview(container)
+        textView.frame = host.bounds
+        host.addSubview(textView)
         host.layoutSubtreeIfNeeded()
 
-        let textView = try #require(NonCopyableTokenTextField.textView(in: container))
         #expect(textView.frame.height >= 26)
 
         let hit = host.hitTest(NSPoint(x: 134, y: 13))
-        #expect(hit === textView || hit?.isDescendant(of: textView) == true)
-    }
-
-    @Test func multiLineFieldFillsItsBox() throws {
-        let container = NonCopyableTokenTextField.makeContainer(allowsMultipleLines: true, height: 96, delegate: nil)
-        let host = NSView(frame: NSRect(x: 0, y: 0, width: 268, height: 96))
-        container.frame = host.bounds
-        host.addSubview(container)
-        host.layoutSubtreeIfNeeded()
-
-        let textView = try #require(NonCopyableTokenTextField.textView(in: container))
-        #expect(textView.frame.height >= 96)
-        #expect(textView.frame.width >= 250)
-
-        let hit = host.hitTest(NSPoint(x: 134, y: 48))
         #expect(hit === textView || hit?.isDescendant(of: textView) == true)
     }
 
@@ -103,22 +84,5 @@ struct NonCopyableTokenTextViewTests {
         typed.string = "typed"
 
         #expect(bitmap(of: masked) == bitmap(of: typed))
-    }
-
-    @Test func aMaskedDocumentIsDrawnOnEveryLine() {
-        let oneLine = NonCopyableTokenTextView(frame: NSRect(x: 0, y: 0, width: 200, height: 120))
-        oneLine.placeholderMask = CredentialMask(document: "{")
-        let fiveLines = NonCopyableTokenTextView(frame: NSRect(x: 0, y: 0, width: 200, height: 120))
-        fiveLines.placeholderMask = CredentialMask(document: "{\n  \"a\" : 1,\n  \"b\" : 2,\n  \"c\" : 3\n}")
-
-        #expect(bitmap(of: oneLine) != bitmap(of: fiveLines))
-    }
-
-    @Test func theFieldGrowsToFitAMaskedDocument() {
-        let short = NonCopyableTokenTextView.height(fitting: CredentialMask(document: "{\n}"))
-        let tall = NonCopyableTokenTextView.height(fitting: CredentialMask(document: Array(repeating: "line", count: 12).joined(separator: "\n")))
-
-        #expect(tall > short)
-        #expect(NonCopyableTokenTextView.height(fitting: CredentialMask(value: "abcdefghijklmnop")) == 0)
     }
 }

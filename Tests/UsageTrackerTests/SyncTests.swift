@@ -47,9 +47,7 @@ struct SimulatedMac {
             id: openAIAuth.fieldID,
             half: .subscription,
             title: "Token",
-            isMultiline: false,
-            helpSteps: [],
-            copyChip: nil
+            helpSteps: []
         )
         return ProviderDescriptor(
             id: openai.id,

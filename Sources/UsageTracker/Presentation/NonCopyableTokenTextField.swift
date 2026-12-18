@@ -34,24 +34,6 @@ final class NonCopyableTokenTextView: NSTextView {
     private static let inset = NSSize(width: 6, height: 4)
     private static let defaultFont = NSFont.systemFont(ofSize: NSFont.systemFontSize)
 
-    /// How tall the view must be to show `mask`'s document whole; 0 when it
-    /// has none.
-    static func height(fitting mask: CredentialMask?) -> CGFloat {
-        guard let document = mask?.document else { return 0 }
-
-        let lines = CGFloat(document.split(separator: "\n", omittingEmptySubsequences: false).count)
-        return (lines * NSLayoutManager().defaultLineHeight(for: defaultFont)).rounded(.up) + 2 * inset.height
-    }
-
-    /// Wraps and lifts the one-line limit for long values such as a pasted JSON file.
-    var allowsMultipleLines = false {
-        didSet {
-            textContainer?.maximumNumberOfLines = allowsMultipleLines ? 0 : 1
-            textContainer?.lineBreakMode = allowsMultipleLines ? .byCharWrapping : .byTruncatingTail
-            isVerticallyResizable = allowsMultipleLines
-        }
-    }
-
     /// Drawn in the placeholder color while the view is empty, with enough
     /// ellipses to fill the width, so a saved value reads as present.
     var placeholderMask: CredentialMask? {
@@ -68,14 +50,6 @@ final class NonCopyableTokenTextView: NSTextView {
             .foregroundColor: NSColor.placeholderTextColor,
         ]
         let padding = textContainer?.lineFragmentPadding ?? 0
-
-        if let document = placeholderMask.document {
-            (document as NSString).draw(
-                in: bounds.insetBy(dx: textContainerInset.width + padding, dy: textContainerInset.height),
-                withAttributes: attributes
-            )
-            return
-        }
 
         let fixedWidth = ((placeholderMask.prefix + placeholderMask.suffix) as NSString).size(withAttributes: attributes).width
         let ellipsisWidth = (CredentialMask.ellipsis as NSString).size(withAttributes: attributes).width
@@ -133,76 +107,28 @@ struct NonCopyableTokenTextField: NSViewRepresentable {
     @Binding var text: String
     var placeholderMask: CredentialMask?
     var focusesOnAppear = false
-    var allowsMultipleLines = false
-    var height: CGFloat = 26
 
     func makeCoordinator() -> Coordinator {
         Coordinator(text: $text)
     }
 
-    /// The single-line view is returned bare so it fills its frame; the multi-line one
-    /// sits in a scroll view and is at least `height` tall so a click anywhere focuses it.
-    static func makeContainer(
-        allowsMultipleLines: Bool,
-        height: CGFloat,
-        delegate: NSTextViewDelegate?
-    ) -> NSView {
+    func makeNSView(context: Context) -> NonCopyableTokenTextView {
         let textView = NonCopyableTokenTextView()
-        textView.delegate = delegate
-        textView.allowsMultipleLines = allowsMultipleLines
+        textView.delegate = context.coordinator
+        textView.placeholderMask = placeholderMask
 
-        guard allowsMultipleLines else {
-            return textView
-        }
-
-        textView.autoresizingMask = [.width]
-        textView.minSize = NSSize(width: 0, height: height)
-        textView.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
-        textView.frame = NSRect(x: 0, y: 0, width: 0, height: height)
-
-        let scrollView = NSScrollView()
-        scrollView.drawsBackground = false
-        scrollView.hasVerticalScroller = true
-        scrollView.hasHorizontalScroller = false
-        scrollView.autohidesScrollers = true
-        scrollView.documentView = textView
-        return scrollView
-    }
-
-    static func textView(in container: NSView) -> NSTextView? {
-        (container as? NSScrollView)?.documentView as? NSTextView ?? container as? NSTextView
-    }
-
-    func makeNSView(context: Context) -> NSView {
-        let container = Self.makeContainer(
-            allowsMultipleLines: allowsMultipleLines,
-            height: height,
-            delegate: context.coordinator
-        )
-
-        (Self.textView(in: container) as? NonCopyableTokenTextView)?.placeholderMask = placeholderMask
-
-        if focusesOnAppear, let textView = Self.textView(in: container) {
+        if focusesOnAppear {
             // The view joins its window after this returns.
             DispatchQueue.main.async {
                 textView.window?.makeFirstResponder(textView)
             }
         }
 
-        return container
+        return textView
     }
 
-    func updateNSView(_ container: NSView, context: Context) {
-        guard let textView = Self.textView(in: container) else {
-            return
-        }
-
-        (textView as? NonCopyableTokenTextView)?.placeholderMask = placeholderMask
-
-        if allowsMultipleLines, textView.minSize.height != height {
-            textView.minSize = NSSize(width: 0, height: height)
-            textView.setFrameSize(NSSize(width: textView.frame.width, height: max(textView.frame.height, height)))
-        }
+    func updateNSView(_ textView: NonCopyableTokenTextView, context: Context) {
+        textView.placeholderMask = placeholderMask
 
         guard textView.string != text else {
             return

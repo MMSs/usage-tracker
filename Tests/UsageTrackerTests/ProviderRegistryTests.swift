@@ -57,9 +57,7 @@ import Testing
         ))
         #expect(descriptor.longWindowID == "cycle")
         #expect(descriptor.fields[0].title == "Cursor account")
-        #expect(!descriptor.fields[0].isMultiline)
         #expect(descriptor.fields[0].helpSteps == ["If Google or GitHub sign-in doesn't work here, sign in with your email instead."])
-        #expect(descriptor.fields[0].copyChip == nil)
         #expect(descriptor.fields[0].entry == .webSignIn)
         #expect(descriptor.fields[0].half == .subscription)
         #expect(descriptor.localOnlyHalves == [.subscription])
@@ -85,10 +83,6 @@ import Testing
         let openai = ProviderRegistry.descriptor(for: .openai)
         #expect(openai.subscriptionFields.map(\.id) == ["chatgpt-sign-in"])
         #expect(openai.apiFields.map(\.id) == ["admin-key", "api-budget"])
-        #expect(!openai.subscriptionFields[0].isMultiline)
-        #expect(openai.subscriptionFields[0].copyChip == nil)
-        #expect(openai.apiFields[1].copyChip == nil)
-        #expect(!openai.apiFields[1].isMultiline)
     }
 
     @Test func openAISignsInToChatGPTOnEachMac() {

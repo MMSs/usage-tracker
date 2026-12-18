@@ -41,11 +41,9 @@ struct CredentialFieldView: View {
 
     @State private var state: CredentialFieldState
     @State private var showsHelp: Bool
-    @State private var showsCopied = false
     @State private var hasLoaded = false
     @State private var readFailed = false
     @State private var saveFailed = false
-    @State private var formatProblem: String?
     @State private var removeFailed = false
     @State private var commitTask: Task<Void, Never>?
     @State private var budget: Decimal?
@@ -121,14 +119,10 @@ struct CredentialFieldView: View {
                         onBudgetChange(newValue)
                     }
             } else {
-                NonCopyableTokenTextField(
-                    text: $state.draft, placeholderMask: state.mask,
-                    allowsMultipleLines: field.isMultiline, height: fieldHeight
-                )
-                    .frame(height: fieldHeight)
+                NonCopyableTokenTextField(text: $state.draft, placeholderMask: state.mask)
+                    .frame(height: 26)
                     .accessibilityLabel(field.title)
                     .onChange(of: state.draft) {
-                        formatProblem = nil
                         scheduleCommit()
                     }
             }
@@ -150,12 +144,6 @@ struct CredentialFieldView: View {
                     .font(.caption)
                     .foregroundStyle(.red)
             }
-
-            if let formatProblem {
-                Text(formatProblem)
-                    .font(.caption)
-                    .foregroundStyle(.red)
-            }
         }
         .onAppear {
             loadSavedState()
@@ -173,43 +161,7 @@ struct CredentialFieldView: View {
     }
 
     private var helpBox: some View {
-        CredentialHelpBox(steps: field.helpSteps) {
-            if let chip = field.copyChip {
-                copyChipButton(chip)
-            }
-        }
-    }
-
-    private func copyChipButton(_ chip: String) -> some View {
-        HStack(spacing: 8) {
-            Button {
-                NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString(chip, forType: .string)
-                showsCopied = true
-                Task {
-                    try? await Task.sleep(for: .seconds(1.5))
-                    showsCopied = false
-                }
-            } label: {
-                HStack(spacing: 4) {
-                    Text(chip)
-                        .font(.caption.monospaced())
-                    Image(systemName: "doc.on.doc")
-                }
-                .padding(.horizontal, 8)
-                .padding(.vertical, 3)
-                .background(Capsule().fill(Color.primary.opacity(0.08)))
-            }
-            .buttonStyle(.plain)
-            .help("Copy")
-            .accessibilityLabel("Copy \(chip)")
-
-            if showsCopied {
-                Label("Copied", systemImage: "checkmark")
-                    .font(.caption2.weight(.medium))
-                    .foregroundStyle(.green)
-            }
-        }
+        CredentialHelpBox(steps: field.helpSteps)
     }
 
     /// Seeds once; reads the stored value a single time and keeps only its masked ends.
@@ -225,15 +177,10 @@ struct CredentialFieldView: View {
         }
 
         do {
-            state = CredentialFieldState(mask: try store.credential(for: key).flatMap(field.format.mask(of:)))
+            state = CredentialFieldState(mask: try store.credential(for: key).flatMap(CredentialMask.init(value:)))
         } catch {
             readFailed = true
         }
-    }
-
-    /// Multi-line fields grow so a masked document shows whole.
-    private var fieldHeight: CGFloat {
-        field.isMultiline ? max(96, NonCopyableTokenTextView.height(fitting: state.mask)) : 26
     }
 
     private func scheduleCommit() {
@@ -260,11 +207,6 @@ struct CredentialFieldView: View {
             return
         }
 
-        if let problem = field.format.problem(with: state.trimmedDraft) {
-            formatProblem = problem
-            return
-        }
-
         do {
             try store.set(state.trimmedDraft, for: key)
         } catch {
@@ -273,7 +215,7 @@ struct CredentialFieldView: View {
         }
 
         saveFailed = false
-        state.markSaved(mask: field.format.mask(of: state.trimmedDraft))
+        state.markSaved(mask: CredentialMask(value: state.trimmedDraft))
         Task { await onChange() }
     }
 
@@ -294,10 +236,9 @@ struct CredentialFieldView: View {
     }
 }
 
-/// A field's numbered help steps, with an optional accessory under them.
-struct CredentialHelpBox<Accessory: View>: View {
+/// A field's numbered help steps.
+struct CredentialHelpBox: View {
     let steps: [String]
-    @ViewBuilder let accessory: () -> Accessory
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -313,8 +254,6 @@ struct CredentialHelpBox<Accessory: View>: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
-
-            accessory()
         }
         .font(.caption)
         .padding(10)
@@ -323,11 +262,5 @@ struct CredentialHelpBox<Accessory: View>: View {
             RoundedRectangle(cornerRadius: 8, style: .continuous)
                 .fill(Color.primary.opacity(0.04))
         )
-    }
-}
-
-extension CredentialHelpBox where Accessory == EmptyView {
-    init(steps: [String]) {
-        self.init(steps: steps) { EmptyView() }
     }
 }
